@@ -154,6 +154,9 @@
         <button type="button" class="tab-btn active" data-tab="downloads" role="tab" aria-selected="true">
           İndirmeler <span class="tab-count mono" id="tab-downloads-count">0</span>
         </button>
+        <button type="button" class="tab-btn" data-tab="browser" role="tab" aria-selected="false">
+          Tarayıcı
+        </button>
         <button type="button" class="tab-btn" data-tab="history" role="tab" aria-selected="false">
           Geçmiş
         </button>
@@ -173,6 +176,38 @@
           </div>
         </div>
         <div id="jobs-list" class="items-list"></div>
+      </section>
+
+      <section class="tab-panel hidden" id="panel-browser" role="tabpanel">
+        <div class="card browser-card">
+          <label class="option-label" for="browser-url-input">Uygulama İçi Tarayıcı</label>
+          <div class="url-row">
+            <input
+              type="text"
+              id="browser-url-input"
+              class="text-input url-input"
+              placeholder="Adres yazın veya web'de arayın..."
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <div class="url-actions">
+              <button type="button" id="browser-go-btn" class="btn btn-primary">Git</button>
+            </div>
+          </div>
+          <div class="quick-links-block">
+            <label class="option-label">Hızlı Bağlantılar</label>
+            <div class="quick-links" id="browser-quick-links">
+              <button type="button" class="quick-link-chip" data-url="https://www.youtube.com">YouTube</button>
+              <button type="button" class="quick-link-chip" data-url="https://vimeo.com">Vimeo</button>
+              <button type="button" class="quick-link-chip" data-url="https://www.dailymotion.com">Dailymotion</button>
+              <button type="button" class="quick-link-chip" data-url="https://x.com">X</button>
+              <button type="button" class="quick-link-chip" data-url="https://www.instagram.com">Instagram</button>
+              <button type="button" class="quick-link-chip" data-url="https://www.tiktok.com">TikTok</button>
+              <button type="button" class="quick-link-chip" data-url="https://soundcloud.com">SoundCloud</button>
+              <button type="button" class="quick-link-chip" data-url="https://archive.org">Archive.org</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="tab-panel hidden" id="panel-history" role="tabpanel">
@@ -224,6 +259,23 @@
               <div class="setting-hint setting-warning">Dikkat: Zamanlanan tüm indirmeler tamamlandığında bilgisayar 2 dakika içinde kapatılır.</div>
             </div>
           </div>
+          <div class="form-group settings-section">
+            <label class="option-label">Masaüstü</label>
+            <div class="desktop-checks">
+              <label class="checkbox-label">
+                <input type="checkbox" id="setting-minimize-to-tray" checked>
+                <span>Kapatınca sistem tepsisine küçült</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="setting-clipboard-watch" checked>
+                <span>Pano takibi</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="setting-start-with-windows">
+                <span>Windows ile başlat</span>
+              </label>
+            </div>
+          </div>
           <div class="settings-actions">
             <button type="button" id="save-settings-btn" class="btn btn-primary">Kaydet</button>
           </div>
@@ -232,6 +284,7 @@
     </main>
   </div>
 
+  <div id="offer-container" class="offer-container" aria-live="polite"></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="/app.js"></script>

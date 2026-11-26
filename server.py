@@ -18,6 +18,7 @@ import uuid
 import webview
 import yt_dlp
 
+import desktop
 import engine_aria2
 
 HOST = "127.0.0.1"
@@ -90,11 +91,17 @@ settings = {
     "schedule_enabled": False,
     "schedule_time": "02:00",
     "shutdown_when_done": False,
+    "minimize_to_tray": True,
+    "clipboard_watch": True,
+    "start_with_windows": False,
 }
 history = []
 jobs = {}
 active_downloads = 0
 app_window = None
+desktop_ctrl = None
+_http_server = None
+_exiting = threading.Event()
 _last_jobs_save = 0.0
 shutdown_pending = False
 last_schedule_fire_date = None
@@ -116,6 +123,9 @@ def load_settings():
         "schedule_enabled": False,
         "schedule_time": "02:00",
         "shutdown_when_done": False,
+        "minimize_to_tray": True,
+        "clipboard_watch": True,
+        "start_with_windows": False,
     }
     if SETTINGS_FILE.is_file():
         try:
@@ -128,6 +138,9 @@ def load_settings():
                 se = data.get("schedule_enabled")
                 st = data.get("schedule_time")
                 swd = data.get("shutdown_when_done")
+                mtt = data.get("minimize_to_tray")
+                cw = data.get("clipboard_watch")
+                sww = data.get("start_with_windows")
                 if isinstance(d, str) and d.strip():
                     loaded["download_dir"] = d.strip()
                 if isinstance(mc, int) and not isinstance(mc, bool) and 1 <= mc <= 5:
@@ -142,6 +155,12 @@ def load_settings():
                     loaded["schedule_time"] = st
                 if isinstance(swd, bool):
                     loaded["shutdown_when_done"] = swd
+                if isinstance(mtt, bool):
+                    loaded["minimize_to_tray"] = mtt
+                if isinstance(cw, bool):
+                    loaded["clipboard_watch"] = cw
+                if isinstance(sww, bool):
+                    loaded["start_with_windows"] = sww
         except Exception:
             pass
     os.makedirs(loaded["download_dir"], exist_ok=True)
@@ -1093,9 +1112,11 @@ def parse_content_disposition_filename(cd):
     return None
 
 
-def probe_file_info(url):
+def probe_file_info(url, referer=None):
     def _request(method, extra_headers=None):
         headers = {"User-Agent": USER_AGENT}
+        if referer:
+            headers["Referer"] = referer
         if extra_headers:
             headers.update(extra_headers)
         req = urllib.request.Request(url, headers=headers, method=method)
@@ -1232,6 +1253,41 @@ def fetch_video_info(url):
     }
 
 
+def resolve_url_info(url, referer=None):
+    file_info = probe_file_info(url, referer=referer)
+    if file_info is not None:
+        return file_info
+    return fetch_video_info(url)
+
+
+def request_shutdown():
+    if _exiting.is_set():
+        return
+    _exiting.set()
+
+    ctrl = desktop_ctrl
+    if ctrl is not None:
+        ctrl.stop_background()
+        ctrl.close_browser()
+
+    save_jobs(force=True)
+    engine_aria2.stop()
+
+    win = app_window
+    if win is not None:
+        try:
+            win.destroy()
+        except Exception:
+            pass
+
+    srv = _http_server
+    if srv is not None:
+        try:
+            srv.shutdown()
+        except Exception:
+            pass
+
+
 class VDMHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1332,6 +1388,9 @@ class VDMHandler(BaseHTTPRequestHandler):
                 with history_lock:
                     payload = list(reversed(history))
                 self.send_json(200, payload)
+            elif path == "/api/offers":
+                payload = desktop_ctrl.pop_offers() if desktop_ctrl is not None else []
+                self.send_json(200, payload)
             elif path.startswith("/api/"):
                 self.send_json(404, {"error": "Uç nokta bulunamadı."})
             else:
@@ -1371,21 +1430,11 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_open_file(body)
             elif path == "/api/open-folder":
                 self.handle_open_folder()
+            elif path == "/api/browser/open":
+                self.handle_post_browser_open(body)
             elif path == "/api/shutdown":
                 self.send_json(200, {"ok": True})
-
-                def _shutdown():
-                    save_jobs(force=True)
-                    engine_aria2.stop()
-                    win = app_window
-                    if win is not None:
-                        try:
-                            win.destroy()
-                        except Exception:
-                            pass
-                    self.server.shutdown()
-
-                threading.Thread(target=_shutdown, daemon=True).start()
+                threading.Thread(target=request_shutdown, daemon=True).start()
             elif path.startswith("/api/jobs/"):
                 parts = path.strip("/").split("/")
                 if len(parts) == 4 and parts[3] == "cancel":
@@ -1458,11 +1507,30 @@ class VDMHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "shutdown_when_done geçerli bir mantıksal değer olmalıdır."})
             return
 
+        if "minimize_to_tray" in body and not isinstance(body["minimize_to_tray"], bool):
+            self.send_json(400, {"error": "minimize_to_tray geçerli bir mantıksal değer olmalıdır."})
+            return
+
+        if "clipboard_watch" in body and not isinstance(body["clipboard_watch"], bool):
+            self.send_json(400, {"error": "clipboard_watch geçerli bir mantıksal değer olmalıdır."})
+            return
+
+        if "start_with_windows" in body and not isinstance(body["start_with_windows"], bool):
+            self.send_json(400, {"error": "start_with_windows geçerli bir mantıksal değer olmalıdır."})
+            return
+
         try:
             os.makedirs(dl_dir, exist_ok=True)
         except OSError as exc:
             self.send_json(400, {"error": f"Klasör oluşturulamadı: {exc}"})
             return
+
+        if "start_with_windows" in body:
+            try:
+                desktop.set_start_with_windows(body["start_with_windows"], __file__)
+            except OSError as exc:
+                self.send_json(400, {"error": f"Windows başlangıç ayarı güncellenemedi: {exc}"})
+                return
 
         with settings_lock:
             prev_schedule_time = settings.get("schedule_time", "02:00")
@@ -1489,6 +1557,21 @@ class VDMHandler(BaseHTTPRequestHandler):
                     body["shutdown_when_done"]
                     if "shutdown_when_done" in body
                     else settings.get("shutdown_when_done", False)
+                ),
+                "minimize_to_tray": (
+                    body["minimize_to_tray"]
+                    if "minimize_to_tray" in body
+                    else settings.get("minimize_to_tray", True)
+                ),
+                "clipboard_watch": (
+                    body["clipboard_watch"]
+                    if "clipboard_watch" in body
+                    else settings.get("clipboard_watch", True)
+                ),
+                "start_with_windows": (
+                    body["start_with_windows"]
+                    if "start_with_windows" in body
+                    else settings.get("start_with_windows", False)
                 ),
             }
             settings.update(new_cfg)
@@ -1518,14 +1601,21 @@ class VDMHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
             return
         try:
-            file_info = probe_file_info(url)
-            if file_info is not None:
-                self.send_json(200, file_info)
-                return
-            info = fetch_video_info(url)
+            info = resolve_url_info(url)
             self.send_json(200, info)
         except Exception as exc:
             self.send_json(400, {"error": str(exc) or "Bağlantı analiz edilemedi."})
+
+    def handle_post_browser_open(self, body):
+        url = validate_url(body.get("url"))
+        if not url:
+            self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
+            return
+        if desktop_ctrl is None:
+            self.send_json(503, {"error": "Tarayıcı şu anda kullanılamıyor."})
+            return
+        threading.Thread(target=desktop_ctrl.open_browser, args=(url,), daemon=True).start()
+        self.send_json(200, {"ok": True})
 
     def handle_post_download(self, body):
         url = validate_url(body.get("url"))
@@ -1782,7 +1872,8 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global app_window
+    global app_window, desktop_ctrl, _http_server
+    start_minimized = "--minimized" in sys.argv[1:]
     load_settings()
     load_history()
 
@@ -1800,10 +1891,24 @@ def main():
     except OSError:
         engine_aria2.stop()
         return
+    _http_server = server
     print(f"VDM çalışıyor: {url}")
 
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
+
+    desktop_ctrl = desktop.DesktopController(
+        static_dir=STATIC_DIR,
+        get_settings=get_settings,
+        validate_url=validate_url,
+        sanitize_filename=sanitize_filename,
+        resolve_info=resolve_url_info,
+        enqueue_job=enqueue_job,
+        pause_all_jobs=pause_all_jobs,
+        resume_all_jobs=resume_all_jobs,
+        request_shutdown=request_shutdown,
+        is_exiting=_exiting.is_set,
+    )
 
     app_window = webview.create_window(
         "VDM // Video Download Manager",
@@ -1812,18 +1917,26 @@ def main():
         height=780,
         min_size=(420, 560),
         background_color="#000000",
+        hidden=start_minimized,
     )
+    desktop_ctrl.attach_main_window(app_window, hidden=start_minimized)
+    desktop_ctrl.start()
 
     try:
         webview.start()
     except KeyboardInterrupt:
         print("\nVDM kapatılıyor...")
     finally:
+        _exiting.set()
+        if desktop_ctrl is not None:
+            desktop_ctrl.stop_background()
+            desktop_ctrl.close_browser()
         app_window = None
         save_jobs(force=True)
         engine_aria2.stop()
         server.shutdown()
         server.server_close()
+        _http_server = None
 
 
 if __name__ == "__main__":

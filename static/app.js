@@ -21,6 +21,7 @@
     jobs: [],
     prevStatuses: new Map(),
     polling: false,
+    pollingOffers: false,
   };
 
   const els = {
@@ -63,8 +64,12 @@
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabDownloadsCount: document.getElementById("tab-downloads-count"),
     panelDownloads: document.getElementById("panel-downloads"),
+    panelBrowser: document.getElementById("panel-browser"),
     panelHistory: document.getElementById("panel-history"),
     panelSettings: document.getElementById("panel-settings"),
+    browserUrlInput: document.getElementById("browser-url-input"),
+    browserGoBtn: document.getElementById("browser-go-btn"),
+    browserQuickLinks: document.getElementById("browser-quick-links"),
     pauseAllBtn: document.getElementById("pause-all-btn"),
     resumeAllBtn: document.getElementById("resume-all-btn"),
     startScheduledBtn: document.getElementById("start-scheduled-btn"),
@@ -80,8 +85,12 @@
     settingScheduleEnabled: document.getElementById("setting-schedule-enabled"),
     settingScheduleTime: document.getElementById("setting-schedule-time"),
     settingShutdownWhenDone: document.getElementById("setting-shutdown-when-done"),
+    settingMinimizeToTray: document.getElementById("setting-minimize-to-tray"),
+    settingClipboardWatch: document.getElementById("setting-clipboard-watch"),
+    settingStartWithWindows: document.getElementById("setting-start-with-windows"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
+    offerContainer: document.getElementById("offer-container"),
     toastContainer: document.getElementById("toast-container"),
   };
 
@@ -808,6 +817,9 @@
       els.settingScheduleEnabled.checked = Boolean(cfg.schedule_enabled);
       els.settingScheduleTime.value = cfg.schedule_time || "02:00";
       els.settingShutdownWhenDone.checked = Boolean(cfg.shutdown_when_done);
+      els.settingMinimizeToTray.checked = cfg.minimize_to_tray !== false;
+      els.settingClipboardWatch.checked = cfg.clipboard_watch !== false;
+      els.settingStartWithWindows.checked = Boolean(cfg.start_with_windows);
       updateShutdownBanner(Boolean(cfg.shutdown_pending));
     } catch (err) {
       showToast(err.message || "Ayarlar yüklenemedi.", true);
@@ -841,6 +853,9 @@
     const schedule_enabled = Boolean(els.settingScheduleEnabled.checked);
     const schedule_time = (els.settingScheduleTime.value || "02:00").trim();
     const shutdown_when_done = Boolean(els.settingShutdownWhenDone.checked);
+    const minimize_to_tray = Boolean(els.settingMinimizeToTray.checked);
+    const clipboard_watch = Boolean(els.settingClipboardWatch.checked);
+    const start_with_windows = Boolean(els.settingStartWithWindows.checked);
 
     if (!download_dir) {
       showToast("İndirme klasörü boş olamaz.", true);
@@ -870,11 +885,109 @@
           schedule_enabled,
           schedule_time,
           shutdown_when_done,
+          minimize_to_tray,
+          clipboard_watch,
+          start_with_windows,
         },
       });
       showToast("Ayarlar kaydedildi.");
     } catch (err) {
       showToast(err.message || "Ayarlar kaydedilemedi.", true);
+    }
+  }
+
+  function resolveBrowserUrl(raw) {
+    const text = (raw || "").trim();
+    if (!text) return "";
+    if (/^https?:\/\//i.test(text)) {
+      return text;
+    }
+    if (
+      !/\s/.test(text) &&
+      /^([a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:\d+)?([/?#].*)?$/i.test(text)
+    ) {
+      return `https://${text}`;
+    }
+    return `https://duckduckgo.com/?q=${encodeURIComponent(text)}`;
+  }
+
+  async function openInAppBrowser(rawInput) {
+    const url = resolveBrowserUrl(rawInput);
+    if (!url) {
+      showToast("Lütfen bir adres veya arama kelimesi girin.", true);
+      return;
+    }
+    try {
+      await apiRequest("/api/browser/open", {
+        method: "POST",
+        body: { url },
+      });
+    } catch (err) {
+      showToast(err.message || "Tarayıcı açılamadı.", true);
+    }
+  }
+
+  function showOfferToast(offer) {
+    if (!offer || typeof offer.url !== "string" || !offer.url) return;
+    while (els.offerContainer.children.length >= 5) {
+      els.offerContainer.firstElementChild.remove();
+    }
+
+    const card = document.createElement("div");
+    card.className = "offer-toast";
+    card.setAttribute("role", "dialog");
+
+    const title = document.createElement("div");
+    title.className = "offer-title";
+    title.textContent = "Panoda indirilebilir bağlantı bulundu";
+
+    const urlEl = document.createElement("div");
+    urlEl.className = "offer-url";
+    urlEl.textContent = offer.url;
+    urlEl.title = offer.url;
+
+    const actions = document.createElement("div");
+    actions.className = "offer-actions";
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "btn btn-ghost btn-sm";
+    dismissBtn.textContent = "Yoksay";
+    dismissBtn.addEventListener("click", () => card.remove());
+
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "btn btn-primary btn-sm";
+    dlBtn.textContent = "İndir";
+    dlBtn.addEventListener("click", () => {
+      card.remove();
+      els.urlInput.value = offer.url;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      handleAnalyze();
+    });
+
+    actions.appendChild(dismissBtn);
+    actions.appendChild(dlBtn);
+    card.appendChild(title);
+    card.appendChild(urlEl);
+    card.appendChild(actions);
+    els.offerContainer.appendChild(card);
+  }
+
+  async function pollOffers() {
+    if (state.pollingOffers) return;
+    state.pollingOffers = true;
+    try {
+      const offers = await apiRequest("/api/offers");
+      if (Array.isArray(offers)) {
+        for (const offer of offers) {
+          showOfferToast(offer);
+        }
+      }
+    } catch (_) {
+      // ignore transient poll errors
+    } finally {
+      state.pollingOffers = false;
     }
   }
 
@@ -894,12 +1007,20 @@
       btn.setAttribute("aria-selected", active ? "true" : "false");
     }
     els.panelDownloads.classList.toggle("hidden", tab !== "downloads");
+    els.panelBrowser.classList.toggle("hidden", tab !== "browser");
     els.panelHistory.classList.toggle("hidden", tab !== "history");
     els.panelSettings.classList.toggle("hidden", tab !== "settings");
 
     if (tab === "history") loadHistory();
     if (tab === "settings") loadSettings();
   }
+
+  window.vdmAnalyzeUrl = (url) => {
+    if (typeof url !== "string" || !url.trim()) return;
+    els.urlInput.value = url.trim();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    handleAnalyze();
+  };
 
   // Event bindings
   els.abortShutdownBtn.addEventListener("click", abortShutdown);
@@ -949,9 +1070,27 @@
   els.saveSettingsBtn.addEventListener("click", saveSettings);
   els.openFolderBtn.addEventListener("click", openDownloadFolder);
 
+  els.browserGoBtn.addEventListener("click", () => {
+    openInAppBrowser(els.browserUrlInput.value);
+  });
+  els.browserUrlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      openInAppBrowser(els.browserUrlInput.value);
+    }
+  });
+  els.browserQuickLinks.addEventListener("click", (e) => {
+    const chip = e.target.closest(".quick-link-chip");
+    if (!chip || !chip.dataset.url) return;
+    els.browserUrlInput.value = chip.dataset.url;
+    openInAppBrowser(chip.dataset.url);
+  });
+
   // Init
   loadSettings();
   pollJobs();
+  pollOffers();
   setInterval(pollJobs, 1000);
+  setInterval(pollOffers, 1500);
   setInterval(pollShutdownStatus, 5000);
 })();

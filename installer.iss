@@ -1,5 +1,5 @@
 ; Build: build.ps1 (PyInstaller onedir -> dist\VDM, then ISCC this file)
-#define AppVersion "1.0.0"
+#define AppVersion "2.0.0"
 
 [Setup]
 AppId={{8C1F3A52-6E2B-4D7A-9B1E-5F0A2C7D4E91}
@@ -15,6 +15,9 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\VDM.exe
+SetupIconFile=assets\vdm.ico
+; VDM may be running in the tray during upgrade/uninstall
+CloseApplications=force
 DisableProgramGroupPage=yes
 
 [Languages]
@@ -25,6 +28,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\VDM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\VDM"; Filename: "{app}\VDM.exe"
@@ -37,3 +41,8 @@ Filename: "{app}\VDM.exe"; Description: "{cm:LaunchProgram,VDM}"; Flags: nowait 
 [UninstallDelete]
 Type: files; Name: "{app}\settings.json"
 Type: files; Name: "{app}\history.json"
+Type: files; Name: "{app}\jobs.json"
+
+[Registry]
+; autostart entry written by the app's "Windows ile başlat" setting
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "VDM"; Flags: uninsdeletevalue dontcreatekey

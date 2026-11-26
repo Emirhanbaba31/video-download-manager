@@ -4,7 +4,8 @@ Set-Location $PSScriptRoot
 $work = Join-Path $env:TEMP "vdm-build"
 $static = (Resolve-Path static).Path
 $bin = (Resolve-Path bin).Path
-python -m PyInstaller server.py --name VDM --onedir --noconsole --noconfirm `
+$icon = (Resolve-Path assets\vdm.ico).Path
+python -m PyInstaller server.py --name VDM --onedir --noconsole --noconfirm --icon $icon `
   --add-data "$static;static" --add-binary "$bin\*.exe;bin" `
   --workpath $work --specpath $work --distpath dist --log-level WARN 2>$null
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
