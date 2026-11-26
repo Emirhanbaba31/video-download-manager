@@ -4,22 +4,47 @@ from pathlib import Path
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 
 import webview
 import yt_dlp
+
+import engine_aria2
 
 HOST = "127.0.0.1"
 PORT = 8765
 MAX_BODY_BYTES = 64 * 1024
 HISTORY_LIMIT = 200
 PLAYLIST_HEIGHTS = [2160, 1440, 1080, 720, 480, 360, 240, 144]
+PERSIST_STATUSES = ("queued", "scheduled", "downloading", "paused", "processing")
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+SCHEDULE_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+ARIA_STATUS_MAP = {
+    "active": "downloading",
+    "waiting": "queued",
+    "paused": "paused",
+    "complete": "finished",
+    "error": "error",
+    "removed": "cancelled",
+}
 
 # frozen exe: data files live next to the exe, bundled static/ is unpacked to _MEIPASS
 FROZEN = getattr(sys, "frozen", False)
@@ -38,6 +63,7 @@ if sys.stdout is None:  # windowed exe has no console; print/yt-dlp would crash
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
 SETTINGS_FILE = BASE_DIR / "settings.json"
 HISTORY_FILE = BASE_DIR / "history.json"
+JOBS_FILE = BASE_DIR / "jobs.json"
 
 MIME_OVERRIDES = {
     ".html": "text/html; charset=utf-8",
@@ -52,23 +78,45 @@ MIME_OVERRIDES = {
 settings_lock = threading.Lock()
 history_lock = threading.Lock()
 jobs_lock = threading.Lock()
+jobs_save_lock = threading.Lock()
+scheduler_lock = threading.Lock()
 queue_cond = threading.Condition()
 
 settings = {
     "download_dir": str(Path.home() / "Downloads" / "VDM"),
     "max_concurrent": 2,
     "use_aria2": True,
+    "speed_limit_kbps": 0,
+    "schedule_enabled": False,
+    "schedule_time": "02:00",
+    "shutdown_when_done": False,
 }
 history = []
 jobs = {}
 active_downloads = 0
 app_window = None
+_last_jobs_save = 0.0
+shutdown_pending = False
+last_schedule_fire_date = None
+scheduled_run_active = False
+
+
+def validate_schedule_time(value):
+    return isinstance(value, str) and bool(SCHEDULE_TIME_RE.match(value))
 
 
 def load_settings():
     global settings
     default_dir = str(Path.home() / "Downloads" / "VDM")
-    loaded = {"download_dir": default_dir, "max_concurrent": 2, "use_aria2": True}
+    loaded = {
+        "download_dir": default_dir,
+        "max_concurrent": 2,
+        "use_aria2": True,
+        "speed_limit_kbps": 0,
+        "schedule_enabled": False,
+        "schedule_time": "02:00",
+        "shutdown_when_done": False,
+    }
     if SETTINGS_FILE.is_file():
         try:
             data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -76,12 +124,24 @@ def load_settings():
                 d = data.get("download_dir")
                 mc = data.get("max_concurrent")
                 ua = data.get("use_aria2")
+                sl = data.get("speed_limit_kbps")
+                se = data.get("schedule_enabled")
+                st = data.get("schedule_time")
+                swd = data.get("shutdown_when_done")
                 if isinstance(d, str) and d.strip():
                     loaded["download_dir"] = d.strip()
                 if isinstance(mc, int) and not isinstance(mc, bool) and 1 <= mc <= 5:
                     loaded["max_concurrent"] = mc
                 if isinstance(ua, bool):
                     loaded["use_aria2"] = ua
+                if isinstance(sl, int) and not isinstance(sl, bool) and 0 <= sl <= 1000000:
+                    loaded["speed_limit_kbps"] = sl
+                if isinstance(se, bool):
+                    loaded["schedule_enabled"] = se
+                if validate_schedule_time(st):
+                    loaded["schedule_time"] = st
+                if isinstance(swd, bool):
+                    loaded["shutdown_when_done"] = swd
         except Exception:
             pass
     os.makedirs(loaded["download_dir"], exist_ok=True)
@@ -133,14 +193,165 @@ def validate_url(url):
     url = url.strip()
     if not url or len(url) > 4096:
         return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in url):
+        return None
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         return None
     return url
 
 
+def sanitize_filename(name):
+    if not isinstance(name, str):
+        return "dosya"
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "", name)
+    cleaned = cleaned.strip().rstrip(". ")
+    if cleaned in ("", ".", ".."):
+        return "dosya"
+    stem = cleaned.split(".", 1)[0].upper()
+    if stem in WINDOWS_RESERVED_NAMES:
+        cleaned = "_" + cleaned
+    if len(cleaned) > 180:
+        base, ext = os.path.splitext(cleaned)
+        if ext and len(ext) <= 20:
+            cleaned = base[: 180 - len(ext)].rstrip(". ") + ext
+        else:
+            cleaned = cleaned[:180].rstrip(". ")
+    return cleaned if cleaned not in ("", ".", "..") else "dosya"
+
+
 def serialize_job(job):
     return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+def _job_to_disk(job):
+    rec = serialize_job(job)
+    for k in ("_dir", "_out", "_referer"):
+        if job.get(k) is not None:
+            rec[k] = job[k]
+    return rec
+
+
+def save_jobs(force=False):
+    global _last_jobs_save
+    with jobs_save_lock:
+        now = time.monotonic()
+        if not force and (now - _last_jobs_save) < 2.0:
+            return
+        with jobs_lock:
+            snapshot = [
+                _job_to_disk(j)
+                for j in jobs.values()
+                if j.get("status") in PERSIST_STATUSES
+            ]
+        tmp = JOBS_FILE.with_suffix(".tmp")
+        try:
+            tmp.write_text(
+                json.dumps(snapshot, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, JOBS_FILE)
+            _last_jobs_save = now
+        except OSError:
+            pass
+
+
+def load_jobs():
+    if not JOBS_FILE.is_file():
+        return
+    try:
+        data = json.loads(JOBS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, list):
+        return
+
+    default_dir = get_settings()["download_dir"]
+    for rec in data:
+        if not isinstance(rec, dict):
+            continue
+        url = validate_url(rec.get("url"))
+        if not url:
+            continue
+        job_id = rec.get("id")
+        if not isinstance(job_id, str) or not job_id:
+            job_id = str(uuid.uuid4())
+
+        kind = rec.get("kind", "media")
+        if kind not in ("file", "media"):
+            kind = "media"
+        raw_status = rec.get("status")
+        if raw_status not in PERSIST_STATUSES:
+            continue
+        status = "scheduled" if raw_status == "scheduled" else "paused"
+
+        mode = rec.get("mode", "video")
+        if mode not in ("video", "audio"):
+            mode = "video"
+        height = rec.get("height")
+        if not (isinstance(height, int) and not isinstance(height, bool) and height > 0):
+            height = None
+        container = rec.get("container", "mp4")
+        if container not in ("mp4", "mkv", "webm"):
+            container = "mp4"
+        audio_format = rec.get("audio_format", "mp3")
+        if audio_format not in ("mp3", "m4a", "opus"):
+            audio_format = "mp3"
+
+        raw_dir = rec.get("_dir")
+        job_dir = raw_dir.strip() if isinstance(raw_dir, str) and raw_dir.strip() else default_dir
+        raw_out = rec.get("_out")
+        job_out = sanitize_filename(raw_out) if isinstance(raw_out, str) and raw_out.strip() else None
+        if not job_out and isinstance(rec.get("filename"), str) and rec["filename"]:
+            job_out = sanitize_filename(os.path.basename(rec["filename"]))
+        referer = validate_url(rec.get("_referer")) if rec.get("_referer") else None
+
+        gid = None
+        if kind == "file":
+            if engine_aria2.available():
+                try:
+                    os.makedirs(job_dir, exist_ok=True)
+                    headers = [f"Referer: {referer}"] if referer else None
+                    gid = engine_aria2.add(url, job_dir, out=job_out, headers=headers, paused=True)
+                except Exception:
+                    gid = None
+            else:
+                kind = "media"
+
+        job = {
+            "id": job_id,
+            "kind": kind,
+            "url": url,
+            "mode": mode,
+            "height": height if mode == "video" else None,
+            "container": container,
+            "audio_format": audio_format,
+            "playlist": bool(rec.get("playlist", False)),
+            "status": status,
+            "percent": float(rec.get("percent") or 0.0),
+            "speed": None,
+            "eta": None,
+            "downloaded_bytes": int(rec.get("downloaded_bytes") or 0),
+            "total_bytes": rec.get("total_bytes") if isinstance(rec.get("total_bytes"), int) else None,
+            "filename": rec.get("filename") if isinstance(rec.get("filename"), str) else None,
+            "title": rec.get("title") if isinstance(rec.get("title"), str) and rec["title"] else url,
+            "playlist_index": rec.get("playlist_index"),
+            "playlist_count": rec.get("playlist_count"),
+            "connections": 0,
+            "error": None,
+            "created_at": float(rec.get("created_at") or time.time()),
+            "finished_at": None,
+            "_cancelled": False,
+            "_paused": status == "paused",
+            "_gid": gid,
+            "_dir": job_dir,
+            "_out": job_out,
+            "_referer": referer,
+            "_gen": 0,
+            "_op_seq": 0,
+        }
+        with jobs_lock:
+            jobs[job_id] = job
 
 
 def is_job_cancelled(job_id):
@@ -149,11 +360,39 @@ def is_job_cancelled(job_id):
         return bool(job and job.get("_cancelled"))
 
 
+def is_job_paused(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        return bool(job and job.get("_paused"))
+
+
 def update_job(job_id, **fields):
+    status_changed = False
     with jobs_lock:
         job = jobs.get(job_id)
         if job is not None:
+            if "status" in fields and fields["status"] != job.get("status"):
+                status_changed = True
             job.update(fields)
+    if status_changed:
+        save_jobs(force=True)
+    elif fields:
+        save_jobs(force=False)
+
+
+def _update_job_if_gen(job_id, gen, **fields):
+    status_changed = False
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or job.get("_gen", 0) != gen:
+            return
+        if "status" in fields and fields["status"] != job.get("status"):
+            status_changed = True
+        job.update(fields)
+    if status_changed:
+        save_jobs(force=True)
+    elif fields:
+        save_jobs(force=False)
 
 
 def extract_final_path(info):
@@ -176,13 +415,16 @@ def extract_final_path(info):
     return None
 
 
-def run_download_job(job_id):
+def run_download_job(job_id, gen=0):
     global active_downloads
 
     with queue_cond:
         while True:
             if is_job_cancelled(job_id):
-                update_job(job_id, status="cancelled", speed=None, eta=None)
+                _update_job_if_gen(job_id, gen, status="cancelled", speed=None, eta=None)
+                return
+            if is_job_paused(job_id):
+                _update_job_if_gen(job_id, gen, status="paused", speed=None, eta=None)
                 return
             max_conc = get_settings()["max_concurrent"]
             if active_downloads < max_conc:
@@ -193,9 +435,17 @@ def run_download_job(job_id):
     try:
         with jobs_lock:
             job = jobs.get(job_id)
-            if not job or job.get("_cancelled"):
-                if job:
-                    job["status"] = "cancelled"
+            if not job or job.get("_gen", 0) != gen:
+                return
+            if job.get("_cancelled"):
+                job["status"] = "cancelled"
+                job["speed"] = None
+                job["eta"] = None
+                return
+            if job.get("_paused"):
+                job["status"] = "paused"
+                job["speed"] = None
+                job["eta"] = None
                 return
             params = dict(job)
 
@@ -218,8 +468,8 @@ def run_download_job(job_id):
         captured_path = {"path": None}
 
         def progress_hook(d):
-            if is_job_cancelled(job_id):
-                raise yt_dlp.utils.DownloadCancelled("İptal edildi")
+            if is_job_cancelled(job_id) or is_job_paused(job_id):
+                raise yt_dlp.utils.DownloadCancelled("Durduruldu")
 
             info_dict = d.get("info_dict") or {}
             title = info_dict.get("title")
@@ -276,11 +526,11 @@ def run_download_job(job_id):
                 )
 
             if updates:
-                update_job(job_id, **updates)
+                _update_job_if_gen(job_id, gen, **updates)
 
         def postprocessor_hook(d):
-            if is_job_cancelled(job_id):
-                raise yt_dlp.utils.DownloadCancelled("İptal edildi")
+            if is_job_cancelled(job_id) or is_job_paused(job_id):
+                raise yt_dlp.utils.DownloadCancelled("Durduruldu")
 
             info_dict = d.get("info_dict") or {}
             fp = info_dict.get("filepath") or info_dict.get("_filename")
@@ -289,9 +539,11 @@ def run_download_job(job_id):
 
             st = d.get("status")
             if st in ("started", "processing"):
-                update_job(job_id, status="processing", speed=None, eta=None)
+                _update_job_if_gen(job_id, gen, status="processing", speed=None, eta=None)
             elif st == "finished" and fp:
-                update_job(job_id, filename=fp)
+                _update_job_if_gen(job_id, gen, filename=fp)
+
+        speed_limit_bps = int(cfg.get("speed_limit_kbps", 0) or 0) * 1024
 
         ydl_opts = {
             "outtmpl": outtmpl,
@@ -304,20 +556,24 @@ def run_download_job(job_id):
             "concurrent_fragment_downloads": 8,  # HLS/DASH parts in parallel
             "http_chunk_size": 10 * 1024 * 1024,  # sidesteps YouTube per-connection throttling
         }
+        if speed_limit_bps > 0:
+            ydl_opts["ratelimit"] = speed_limit_bps
         if FFMPEG:
             ydl_opts["ffmpeg_location"] = os.path.dirname(FFMPEG)
         if cfg.get("use_aria2") and ARIA2C:
+            aria_args = [
+                "-c",
+                "-x16",
+                "-s16",
+                "-k1M",
+                "--file-allocation=none",
+                "--summary-interval=1",
+                "--console-log-level=warn",
+            ]
+            if speed_limit_bps > 0:
+                aria_args.append(f"--max-download-limit={speed_limit_bps}")
             ydl_opts["external_downloader"] = {"http": ARIA2C, "https": ARIA2C}
-            ydl_opts["external_downloader_args"] = {
-                "aria2c": [
-                    "-x16",
-                    "-s16",
-                    "-k1M",
-                    "--file-allocation=none",
-                    "--summary-interval=1",
-                    "--console-log-level=warn",
-                ]
-            }
+            ydl_opts["external_downloader_args"] = {"aria2c": aria_args}
 
         if params["mode"] == "audio":
             ydl_opts["format"] = "bestaudio/best"
@@ -338,13 +594,16 @@ def run_download_job(job_id):
                 ydl_opts["format"] = "bestvideo+bestaudio/best"
             ydl_opts["merge_output_format"] = params["container"]
 
-        update_job(job_id, status="downloading")
+        _update_job_if_gen(job_id, gen, status="downloading")
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(params["url"], download=True)
 
         if is_job_cancelled(job_id):
-            update_job(job_id, status="cancelled", speed=None, eta=None)
+            _update_job_if_gen(job_id, gen, status="cancelled", speed=None, eta=None)
+            return
+        if is_job_paused(job_id):
+            _update_job_if_gen(job_id, gen, status="paused", speed=None, eta=None)
             return
 
         final_path = extract_final_path(info) or captured_path["path"]
@@ -362,7 +621,7 @@ def run_download_job(job_id):
         now_ts = time.time()
         with jobs_lock:
             job = jobs.get(job_id)
-            if job is not None:
+            if job is not None and job.get("_gen", 0) == gen:
                 job["status"] = "finished"
                 job["percent"] = 100.0
                 job["speed"] = None
@@ -379,6 +638,7 @@ def run_download_job(job_id):
             else:
                 final_size = file_size
 
+        save_jobs(force=True)
         append_history(
             {
                 "id": job_id,
@@ -389,16 +649,23 @@ def run_download_job(job_id):
                 "height": params["height"],
                 "date": datetime.now().isoformat(timespec="seconds"),
                 "size": final_size,
+                "kind": "media",
             }
         )
     except yt_dlp.utils.DownloadCancelled:
-        update_job(job_id, status="cancelled", speed=None, eta=None, error=None)
+        if is_job_paused(job_id) and not is_job_cancelled(job_id):
+            _update_job_if_gen(job_id, gen, status="paused", speed=None, eta=None, error=None)
+        else:
+            _update_job_if_gen(job_id, gen, status="cancelled", speed=None, eta=None, error=None)
     except Exception as exc:
         if is_job_cancelled(job_id):
-            update_job(job_id, status="cancelled", speed=None, eta=None, error=None)
+            _update_job_if_gen(job_id, gen, status="cancelled", speed=None, eta=None, error=None)
+        elif is_job_paused(job_id):
+            _update_job_if_gen(job_id, gen, status="paused", speed=None, eta=None, error=None)
         else:
-            update_job(
+            _update_job_if_gen(
                 job_id,
+                gen,
                 status="error",
                 speed=None,
                 eta=None,
@@ -412,35 +679,481 @@ def run_download_job(job_id):
 
 def enqueue_job(params):
     job_id = str(uuid.uuid4())
+    requested_kind = params.get("kind", "media")
+    use_file_engine = requested_kind == "file" and engine_aria2.available()
+    kind = "file" if use_file_engine else "media"
+    schedule = bool(params.get("schedule", False))
+
+    cfg = get_settings()
+    download_dir = cfg["download_dir"]
+    os.makedirs(download_dir, exist_ok=True)
+
+    gid = None
+    out_name = params.get("filename") if kind == "file" else None
+    referer = params.get("referer") if kind == "file" else None
+    if kind == "file":
+        headers = [f"Referer: {referer}"] if referer else None
+        gid = engine_aria2.add(
+            params["url"],
+            download_dir,
+            out=out_name,
+            headers=headers,
+            paused=schedule,
+        )
+
     job = {
         "id": job_id,
+        "kind": kind,
         "url": params["url"],
-        "mode": params["mode"],
-        "height": params["height"],
-        "container": params["container"],
-        "audio_format": params["audio_format"],
-        "playlist": params["playlist"],
-        "status": "queued",
+        "mode": params.get("mode", "video"),
+        "height": params.get("height"),
+        "container": params.get("container", "mp4"),
+        "audio_format": params.get("audio_format", "mp3"),
+        "playlist": bool(params.get("playlist", False)),
+        "status": "scheduled" if schedule else "queued",
         "percent": 0.0,
         "speed": None,
         "eta": None,
         "downloaded_bytes": 0,
         "total_bytes": None,
         "filename": None,
-        "title": params.get("title") or params["url"],
+        "title": params.get("title") or out_name or params["url"],
         "playlist_index": None,
         "playlist_count": None,
+        "connections": 0,
         "error": None,
         "created_at": time.time(),
         "finished_at": None,
         "_cancelled": False,
+        "_paused": False,
+        "_gid": gid,
+        "_dir": download_dir,
+        "_out": out_name,
+        "_referer": referer,
+        "_gen": 0,
+        "_op_seq": 0,
     }
     with jobs_lock:
         jobs[job_id] = job
 
-    worker = threading.Thread(target=run_download_job, args=(job_id,), daemon=True)
-    worker.start()
+    save_jobs(force=True)
+
+    if kind == "media" and not schedule:
+        worker = threading.Thread(target=run_download_job, args=(job_id, 0), daemon=True)
+        worker.start()
     return job_id
+
+
+def pause_job(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return None
+        if job["status"] not in ("queued", "downloading", "processing"):
+            return True
+        kind = job.get("kind", "media")
+        gid = job.get("_gid")
+        job["_op_seq"] = job.get("_op_seq", 0) + 1
+        if kind == "media":
+            job["_paused"] = True
+            job["status"] = "paused"
+            job["speed"] = None
+            job["eta"] = None
+
+    if kind == "file":
+        if gid and engine_aria2.available():
+            try:
+                engine_aria2.pause(gid)
+            except Exception:
+                pass
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if job and not job.get("_cancelled") and job["status"] not in ("finished", "error", "cancelled"):
+                job["status"] = "paused"
+                job["speed"] = None
+                job["eta"] = None
+                job["_op_seq"] = job.get("_op_seq", 0) + 1
+    else:
+        with queue_cond:
+            queue_cond.notify_all()
+
+    save_jobs(force=True)
+    return True
+
+
+def resume_job(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return None
+        if job["status"] not in ("paused", "scheduled"):
+            return True
+        kind = job.get("kind", "media")
+        gid = job.get("_gid")
+        url = job["url"]
+        dl_dir = job.get("_dir") or get_settings()["download_dir"]
+        out_name = job.get("_out")
+        referer = job.get("_referer")
+        job["_paused"] = False
+        job["_cancelled"] = False
+        job["error"] = None
+        job["status"] = "queued"
+        job["_op_seq"] = job.get("_op_seq", 0) + 1
+        job["_gen"] = job.get("_gen", 0) + 1
+        gen = job["_gen"]
+
+    if kind == "media":
+        worker = threading.Thread(target=run_download_job, args=(job_id, gen), daemon=True)
+        worker.start()
+    elif engine_aria2.available():
+        if gid:
+            try:
+                engine_aria2.unpause(gid)
+            except Exception:
+                pass
+            with jobs_lock:
+                job = jobs.get(job_id)
+                if job and not job.get("_cancelled"):
+                    job["_op_seq"] = job.get("_op_seq", 0) + 1
+        else:
+            try:
+                os.makedirs(dl_dir, exist_ok=True)
+                headers = [f"Referer: {referer}"] if referer else None
+                new_gid = engine_aria2.add(url, dl_dir, out=out_name, headers=headers, paused=False)
+                with jobs_lock:
+                    if job_id in jobs:
+                        jobs[job_id]["_gid"] = new_gid
+                        jobs[job_id]["_op_seq"] = jobs[job_id].get("_op_seq", 0) + 1
+            except Exception as exc:
+                update_job(job_id, status="error", error=str(exc) or "Devam ettirilemedi.")
+
+    save_jobs(force=True)
+    return True
+
+
+def start_all_scheduled_jobs():
+    with jobs_lock:
+        ids = [jid for jid, j in jobs.items() if j["status"] == "scheduled"]
+    count = 0
+    for jid in ids:
+        if resume_job(jid):
+            count += 1
+    return count
+
+
+def pause_all_jobs():
+    with jobs_lock:
+        ids = [jid for jid, j in jobs.items() if j["status"] in ("queued", "downloading", "processing")]
+    count = 0
+    for jid in ids:
+        if pause_job(jid):
+            count += 1
+    return count
+
+
+def resume_all_jobs():
+    with jobs_lock:
+        ids = [jid for jid, j in jobs.items() if j["status"] == "paused"]
+    count = 0
+    for jid in ids:
+        if resume_job(jid):
+            count += 1
+    return count
+
+
+def _safe_delete_in_dir(path_str, allowed_dir):
+    if not path_str or not isinstance(path_str, str):
+        return
+    try:
+        dl_dir = Path(allowed_dir).resolve()
+        target = (dl_dir / path_str).resolve()
+        if target == dl_dir or not target.is_relative_to(dl_dir):
+            return
+        if not target.is_file():
+            return
+    except OSError:
+        return
+    for _ in range(5):
+        try:
+            target.unlink(missing_ok=True)
+            return
+        except OSError:
+            time.sleep(0.1)
+
+
+def aria2_poller_loop():
+    while True:
+        time.sleep(1)
+        if not engine_aria2.available():
+            continue
+
+        with jobs_lock:
+            targets = [
+                (jid, j["_gid"], j.get("_op_seq", 0))
+                for jid, j in jobs.items()
+                if j.get("kind") == "file"
+                and j.get("_gid")
+                and j["status"] not in ("finished", "error", "cancelled")
+            ]
+
+        if not targets:
+            continue
+
+        any_changed = False
+        any_updated = False
+        pending_history = []
+
+        for jid, gid, op_seq in targets:
+            try:
+                st = engine_aria2.status(gid)
+            except Exception:
+                continue
+            if not isinstance(st, dict):
+                continue
+
+            aria_status = st.get("status", "")
+            mapped = ARIA_STATUS_MAP.get(aria_status)
+            if not mapped:
+                continue
+
+            try:
+                total = int(st.get("totalLength") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            try:
+                completed = int(st.get("completedLength") or 0)
+            except (TypeError, ValueError):
+                completed = 0
+            try:
+                speed = int(st.get("downloadSpeed") or 0)
+            except (TypeError, ValueError):
+                speed = 0
+            try:
+                connections = int(st.get("connections") or 0)
+            except (TypeError, ValueError):
+                connections = 0
+
+            files = st.get("files")
+            fpath = None
+            if isinstance(files, list) and files and isinstance(files[0], dict):
+                p = files[0].get("path")
+                if isinstance(p, str) and p:
+                    fpath = p
+            error_msg = st.get("errorMessage") or ""
+
+            percent = min(100.0, round(completed * 100.0 / total, 1)) if total > 0 else 0.0
+            if aria_status == "active" and speed > 0 and total > 0 and completed <= total:
+                eta = int((total - completed) / speed)
+            elif aria_status == "complete":
+                eta = 0
+            else:
+                eta = None
+
+            with jobs_lock:
+                job = jobs.get(jid)
+                if (
+                    not job
+                    or job.get("_cancelled")
+                    or job.get("_op_seq", 0) != op_seq
+                    or job["status"] in ("finished", "error", "cancelled")
+                ):
+                    continue
+
+                new_status = "scheduled" if (mapped == "paused" and job["status"] == "scheduled") else mapped
+                if new_status != job["status"]:
+                    any_changed = True
+                any_updated = True
+
+                job["status"] = new_status
+                job["downloaded_bytes"] = completed
+                if total > 0:
+                    job["total_bytes"] = total
+                job["percent"] = 100.0 if new_status == "finished" else percent
+                job["speed"] = speed if new_status == "downloading" else None
+                job["eta"] = 0 if new_status == "finished" else eta
+                job["connections"] = connections
+                if fpath:
+                    job["filename"] = fpath
+
+                if new_status == "finished":
+                    job["finished_at"] = time.time()
+                    final_path = fpath or job.get("filename")
+                    file_size = None
+                    if final_path and os.path.isfile(final_path):
+                        try:
+                            file_size = os.path.getsize(final_path)
+                        except OSError:
+                            file_size = None
+                    if file_size is not None:
+                        job["total_bytes"] = file_size
+                        job["downloaded_bytes"] = file_size
+                    final_size = file_size or job.get("total_bytes") or job.get("downloaded_bytes")
+                    pending_history.append(
+                        {
+                            "id": jid,
+                            "title": job.get("title") or (os.path.basename(final_path) if final_path else job["url"]),
+                            "url": job["url"],
+                            "path": final_path,
+                            "mode": "file",
+                            "height": None,
+                            "date": datetime.now().isoformat(timespec="seconds"),
+                            "size": final_size,
+                            "kind": "file",
+                        }
+                    )
+                elif new_status == "error":
+                    job["error"] = error_msg or "Bilinmeyen indirme hatası"
+                    job["speed"] = None
+                    job["eta"] = None
+                elif new_status == "cancelled":
+                    job["speed"] = None
+                    job["eta"] = None
+
+        for entry in pending_history:
+            append_history(entry)
+        if any_changed:
+            save_jobs(force=True)
+        elif any_updated:
+            save_jobs(force=False)
+
+
+def scheduler_loop():
+    global last_schedule_fire_date, scheduled_run_active, shutdown_pending
+    while True:
+        time.sleep(15)
+        cfg = get_settings()
+        now = datetime.now()
+        today = now.date().isoformat()
+        hm = now.strftime("%H:%M")
+
+        should_start = False
+        with scheduler_lock:
+            if (
+                cfg.get("schedule_enabled")
+                and hm == cfg.get("schedule_time")
+                and last_schedule_fire_date != today
+            ):
+                last_schedule_fire_date = today
+                should_start = True
+
+        if should_start:
+            started = start_all_scheduled_jobs()
+            if started > 0:
+                with scheduler_lock:
+                    scheduled_run_active = True
+
+        with scheduler_lock:
+            check_shutdown = (
+                scheduled_run_active
+                and bool(cfg.get("shutdown_when_done"))
+                and not shutdown_pending
+            )
+
+        if check_shutdown:
+            with jobs_lock:
+                still_running = any(
+                    j["status"] in ("queued", "downloading", "processing", "scheduled")
+                    for j in jobs.values()
+                )
+            if not still_running:
+                with scheduler_lock:
+                    scheduled_run_active = False
+                    shutdown_pending = True
+                try:
+                    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                    subprocess.Popen(
+                        ["shutdown", "/s", "/t", "120", "/c", "VDM indirmeler tamamlandi"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=creationflags,
+                    )
+                except Exception:
+                    pass
+
+
+def parse_content_disposition_filename(cd):
+    if not cd:
+        return None
+    m_ext = re.search(r"filename\*\s*=\s*([^;]+)", cd, flags=re.IGNORECASE)
+    if m_ext:
+        raw = m_ext.group(1).strip().strip('"').strip("'")
+        if "''" in raw:
+            charset, _, encoded = raw.partition("''")
+            return urllib.parse.unquote(encoded, encoding=charset or "utf-8", errors="replace")
+        parts = raw.split("'", 2)
+        if len(parts) == 3:
+            return urllib.parse.unquote(parts[2], encoding=parts[0] or "utf-8", errors="replace")
+        return urllib.parse.unquote(raw)
+    m_quoted = re.search(r'filename\s*=\s*"([^"]+)"', cd, flags=re.IGNORECASE)
+    if m_quoted:
+        return m_quoted.group(1)
+    m_plain = re.search(r"filename\s*=\s*([^;\s]+)", cd, flags=re.IGNORECASE)
+    if m_plain:
+        return m_plain.group(1).strip('"').strip("'")
+    return None
+
+
+def probe_file_info(url):
+    def _request(method, extra_headers=None):
+        headers = {"User-Agent": USER_AGENT}
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(url, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.headers, resp.geturl()
+
+    try:
+        status, headers, final_url = _request("HEAD")
+    except Exception:
+        try:
+            status, headers, final_url = _request("GET", {"Range": "bytes=0-0"})
+        except Exception:
+            return None
+
+    raw_ct = (headers.get("Content-Type") or "").strip()
+    content_type = raw_ct.split(";", 1)[0].strip().lower()
+
+    if content_type in ("text/html", "application/xhtml", "application/xhtml+xml") or "xhtml" in content_type:
+        return None
+
+    url_paths = (
+        urllib.parse.urlsplit(url).path.lower(),
+        urllib.parse.urlsplit(final_url or url).path.lower(),
+    )
+    if any(p.endswith(".m3u8") or p.endswith(".mpd") for p in url_paths):
+        return None
+    if "mpegurl" in content_type or "dash" in content_type:
+        return None
+
+    cd_name = parse_content_disposition_filename(headers.get("Content-Disposition"))
+    if cd_name:
+        cd_base = cd_name.replace("\\", "/").rsplit("/", 1)[-1]
+        filename = sanitize_filename(cd_base)
+    else:
+        seg = urllib.parse.urlsplit(final_url or url).path.rstrip("/").rsplit("/", 1)[-1]
+        seg = urllib.parse.unquote(seg)
+        filename = sanitize_filename(seg) if seg else "dosya"
+
+    filesize = None
+    content_range = headers.get("Content-Range") or ""
+    m_range = re.search(r"/(\d+)\s*$", content_range)
+    if m_range:
+        filesize = int(m_range.group(1))
+    elif status != 206:
+        cl = (headers.get("Content-Length") or "").strip()
+        if cl.isdigit():
+            filesize = int(cl)
+
+    accept_ranges = (headers.get("Accept-Ranges") or "").lower()
+    resumable = (status == 206) or ("bytes" in accept_ranges)
+
+    return {
+        "kind": "file",
+        "title": filename,
+        "filesize": filesize,
+        "content_type": content_type or "application/octet-stream",
+        "resumable": resumable,
+    }
 
 
 def fetch_video_info(url):
@@ -506,6 +1219,7 @@ def fetch_video_info(url):
         filesizes = {str(h): height_sizes.get(h) for h in heights}
 
     return {
+        "kind": "media",
         "title": info.get("title") or "Başlıksız",
         "thumbnail": thumbnail,
         "duration": info.get("duration"),
@@ -602,6 +1316,8 @@ class VDMHandler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 payload = get_settings()
                 payload["aria2_available"] = bool(ARIA2C)
+                with scheduler_lock:
+                    payload["shutdown_pending"] = shutdown_pending
                 self.send_json(200, payload)
             elif path == "/api/jobs":
                 with jobs_lock:
@@ -643,6 +1359,14 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_post_download(body)
             elif path == "/api/jobs/clear":
                 self.handle_clear_jobs()
+            elif path == "/api/jobs/pause-all":
+                self.send_json(200, {"ok": True, "count": pause_all_jobs()})
+            elif path == "/api/jobs/resume-all":
+                self.send_json(200, {"ok": True, "count": resume_all_jobs()})
+            elif path == "/api/jobs/start-scheduled":
+                self.send_json(200, {"ok": True, "count": start_all_scheduled_jobs()})
+            elif path == "/api/abort-shutdown":
+                self.handle_abort_shutdown()
             elif path == "/api/open":
                 self.handle_open_file(body)
             elif path == "/api/open-folder":
@@ -651,6 +1375,8 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True})
 
                 def _shutdown():
+                    save_jobs(force=True)
+                    engine_aria2.stop()
                     win = app_window
                     if win is not None:
                         try:
@@ -666,6 +1392,10 @@ class VDMHandler(BaseHTTPRequestHandler):
                     self.handle_cancel_job(parts[2])
                 elif len(parts) == 4 and parts[3] == "retry":
                     self.handle_retry_job(parts[2])
+                elif len(parts) == 4 and parts[3] == "pause":
+                    self.handle_pause_job(parts[2])
+                elif len(parts) == 4 and parts[3] == "resume":
+                    self.handle_resume_job(parts[2])
                 else:
                     self.send_json(404, {"error": "Uç nokta bulunamadı."})
             else:
@@ -693,6 +1423,7 @@ class VDMHandler(BaseHTTPRequestHandler):
             self.send_json(500, {"error": f"Sunucu hatası: {exc}"})
 
     def handle_post_settings(self, body):
+        global last_schedule_fire_date
         dl_dir = body.get("download_dir")
         mc = body.get("max_concurrent")
 
@@ -709,6 +1440,24 @@ class VDMHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "use_aria2 geçerli bir mantıksal değer olmalıdır."})
             return
 
+        if "speed_limit_kbps" in body:
+            sl = body["speed_limit_kbps"]
+            if not isinstance(sl, int) or isinstance(sl, bool) or not (0 <= sl <= 1000000):
+                self.send_json(400, {"error": "Hız sınırı 0 ile 1000000 KB/s arasında olmalıdır."})
+                return
+
+        if "schedule_enabled" in body and not isinstance(body["schedule_enabled"], bool):
+            self.send_json(400, {"error": "schedule_enabled geçerli bir mantıksal değer olmalıdır."})
+            return
+
+        if "schedule_time" in body and not validate_schedule_time(body["schedule_time"]):
+            self.send_json(400, {"error": "Zamanlayıcı saati HH:MM (24 saat) biçiminde olmalıdır."})
+            return
+
+        if "shutdown_when_done" in body and not isinstance(body["shutdown_when_done"], bool):
+            self.send_json(400, {"error": "shutdown_when_done geçerli bir mantıksal değer olmalıdır."})
+            return
+
         try:
             os.makedirs(dl_dir, exist_ok=True)
         except OSError as exc:
@@ -716,14 +1465,47 @@ class VDMHandler(BaseHTTPRequestHandler):
             return
 
         with settings_lock:
-            use_aria2 = body["use_aria2"] if "use_aria2" in body else settings.get("use_aria2", True)
+            prev_schedule_time = settings.get("schedule_time", "02:00")
             new_cfg = {
                 "download_dir": dl_dir,
                 "max_concurrent": mc,
-                "use_aria2": use_aria2,
+                "use_aria2": body["use_aria2"] if "use_aria2" in body else settings.get("use_aria2", True),
+                "speed_limit_kbps": (
+                    body["speed_limit_kbps"]
+                    if "speed_limit_kbps" in body
+                    else settings.get("speed_limit_kbps", 0)
+                ),
+                "schedule_enabled": (
+                    body["schedule_enabled"]
+                    if "schedule_enabled" in body
+                    else settings.get("schedule_enabled", False)
+                ),
+                "schedule_time": (
+                    body["schedule_time"]
+                    if "schedule_time" in body
+                    else settings.get("schedule_time", "02:00")
+                ),
+                "shutdown_when_done": (
+                    body["shutdown_when_done"]
+                    if "shutdown_when_done" in body
+                    else settings.get("shutdown_when_done", False)
+                ),
             }
             settings.update(new_cfg)
             save_settings_file(dict(settings))
+
+        if new_cfg["schedule_time"] != prev_schedule_time:
+            with scheduler_lock:
+                last_schedule_fire_date = None
+
+        if engine_aria2.available():
+            try:
+                engine_aria2.set_global(
+                    speed_limit_bps=new_cfg["speed_limit_kbps"] * 1024,
+                    max_concurrent=new_cfg["max_concurrent"],
+                )
+            except Exception:
+                pass
 
         with queue_cond:
             queue_cond.notify_all()
@@ -736,16 +1518,46 @@ class VDMHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
             return
         try:
+            file_info = probe_file_info(url)
+            if file_info is not None:
+                self.send_json(200, file_info)
+                return
             info = fetch_video_info(url)
             self.send_json(200, info)
         except Exception as exc:
-            self.send_json(400, {"error": str(exc) or "Video analiz edilemedi."})
+            self.send_json(400, {"error": str(exc) or "Bağlantı analiz edilemedi."})
 
     def handle_post_download(self, body):
         url = validate_url(body.get("url"))
         if not url:
             self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
             return
+
+        kind = body.get("kind", "media")
+        if kind not in ("file", "media"):
+            self.send_json(400, {"error": "Geçersiz indirme türü."})
+            return
+
+        schedule = body.get("schedule", False)
+        if not isinstance(schedule, bool):
+            self.send_json(400, {"error": "Geçersiz zamanlama değeri."})
+            return
+
+        referer = body.get("referer")
+        if referer is not None and referer != "":
+            referer = validate_url(referer)
+            if not referer:
+                self.send_json(400, {"error": "Geçersiz referer bağlantısı."})
+                return
+        else:
+            referer = None
+
+        filename = body.get("filename")
+        if filename is not None:
+            if not isinstance(filename, str):
+                self.send_json(400, {"error": "Geçersiz dosya adı."})
+                return
+            filename = sanitize_filename(filename) if filename.strip() else None
 
         mode = body.get("mode", "video")
         if mode not in ("video", "audio"):
@@ -771,22 +1583,44 @@ class VDMHandler(BaseHTTPRequestHandler):
         playlist = bool(body.get("playlist", False))
         title = body.get("title")
         if not isinstance(title, str) or not title.strip():
-            title = url
+            title = filename or url
         else:
             title = title.strip()[:300]
 
-        job_id = enqueue_job(
-            {
-                "url": url,
-                "mode": mode,
-                "height": height if mode == "video" else None,
-                "container": container,
-                "audio_format": audio_format,
-                "playlist": playlist,
-                "title": title,
-            }
-        )
+        try:
+            job_id = enqueue_job(
+                {
+                    "kind": kind,
+                    "url": url,
+                    "filename": filename,
+                    "referer": referer,
+                    "schedule": schedule,
+                    "mode": mode,
+                    "height": height if mode == "video" else None,
+                    "container": container,
+                    "audio_format": audio_format,
+                    "playlist": playlist,
+                    "title": title,
+                }
+            )
+        except Exception as exc:
+            self.send_json(500, {"error": str(exc) or "İndirme başlatılamadı."})
+            return
         self.send_json(200, {"id": job_id})
+
+    def handle_pause_job(self, job_id):
+        res = pause_job(job_id)
+        if res is None:
+            self.send_json(404, {"error": "Görev bulunamadı."})
+            return
+        self.send_json(200, {"ok": True})
+
+    def handle_resume_job(self, job_id):
+        res = resume_job(job_id)
+        if res is None:
+            self.send_json(404, {"error": "Görev bulunamadı."})
+            return
+        self.send_json(200, {"ok": True})
 
     def handle_cancel_job(self, job_id):
         with jobs_lock:
@@ -797,15 +1631,42 @@ class VDMHandler(BaseHTTPRequestHandler):
             if job["status"] in ("finished", "error", "cancelled"):
                 self.send_json(200, {"ok": True})
                 return
+            kind = job.get("kind", "media")
+            gid = job.get("_gid")
+            known_path = job.get("filename")
+            job_out = job.get("_out")
+            job_dir = job.get("_dir")
             job["_cancelled"] = True
-            if job["status"] == "queued":
+            job["_paused"] = False
+            job["_op_seq"] = job.get("_op_seq", 0) + 1
+            if kind == "file" or job["status"] in ("queued", "paused", "scheduled"):
                 job["status"] = "cancelled"
                 job["speed"] = None
                 job["eta"] = None
 
-        with queue_cond:
-            queue_cond.notify_all()
+        if kind == "file":
+            file_path = known_path
+            if gid and engine_aria2.available():
+                if not file_path:
+                    try:
+                        st = engine_aria2.status(gid)
+                        files = st.get("files") if isinstance(st, dict) else None
+                        if isinstance(files, list) and files and isinstance(files[0], dict):
+                            file_path = files[0].get("path")
+                    except Exception:
+                        pass
+                engine_aria2.remove(gid)
+            dl_dir = get_settings()["download_dir"]
+            if not file_path and job_out:
+                file_path = os.path.join(job_dir or dl_dir, job_out)
+            if file_path:
+                _safe_delete_in_dir(file_path, dl_dir)
+                _safe_delete_in_dir(file_path + ".aria2", dl_dir)
+        else:
+            with queue_cond:
+                queue_cond.notify_all()
 
+        save_jobs(force=True)
         self.send_json(200, {"ok": True})
 
     def handle_retry_job(self, job_id):
@@ -815,7 +1676,11 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": "Görev bulunamadı."})
                 return
             params = {
+                "kind": job.get("kind", "media"),
                 "url": job["url"],
+                "filename": job.get("_out"),
+                "referer": job.get("_referer"),
+                "schedule": False,
                 "mode": job["mode"],
                 "height": job["height"],
                 "container": job["container"],
@@ -824,7 +1689,11 @@ class VDMHandler(BaseHTTPRequestHandler):
                 "title": job["title"],
             }
 
-        new_id = enqueue_job(params)
+        try:
+            new_id = enqueue_job(params)
+        except Exception as exc:
+            self.send_json(500, {"error": str(exc) or "Yeniden başlatılamadı."})
+            return
         self.send_json(200, {"id": new_id})
 
     def handle_delete_job(self, job_id):
@@ -851,6 +1720,23 @@ class VDMHandler(BaseHTTPRequestHandler):
                 del jobs[jid]
                 removed += 1
         self.send_json(200, {"ok": True, "removed": removed})
+
+    def handle_abort_shutdown(self):
+        global shutdown_pending
+        try:
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            subprocess.run(
+                ["shutdown", "/a"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+                timeout=10,
+            )
+        except Exception:
+            pass
+        with scheduler_lock:
+            shutdown_pending = False
+        self.send_json(200, {"ok": True})
 
     def handle_open_file(self, body):
         job_id = body.get("id")
@@ -900,10 +1786,19 @@ def main():
     load_settings()
     load_history()
 
+    cfg = get_settings()
+    engine_aria2.ARIA2C = ARIA2C
+    engine_aria2.start(cfg["max_concurrent"], cfg["speed_limit_kbps"] * 1024)
+    load_jobs()
+
+    threading.Thread(target=aria2_poller_loop, daemon=True).start()
+    threading.Thread(target=scheduler_loop, daemon=True).start()
+
     url = f"http://{HOST}:{PORT}"
     try:
         server = ReusableThreadingHTTPServer((HOST, PORT), VDMHandler)
     except OSError:
+        engine_aria2.stop()
         return
     print(f"VDM çalışıyor: {url}")
 
@@ -925,6 +1820,8 @@ def main():
         print("\nVDM kapatılıyor...")
     finally:
         app_window = None
+        save_jobs(force=True)
+        engine_aria2.stop()
         server.shutdown()
         server.server_close()
 

@@ -5,6 +5,8 @@
     queued: "Sırada",
     downloading: "İndiriliyor",
     processing: "İşleniyor",
+    paused: "Duraklatıldı",
+    scheduled: "Zamanlandı",
     finished: "Tamamlandı",
     error: "Hata",
     cancelled: "İptal",
@@ -22,6 +24,8 @@
   };
 
   const els = {
+    shutdownBanner: document.getElementById("shutdown-banner"),
+    abortShutdownBtn: document.getElementById("abort-shutdown-btn"),
     statActive: document.getElementById("stat-active"),
     statSpeed: document.getElementById("stat-speed"),
     statCompleted: document.getElementById("stat-completed"),
@@ -33,12 +37,17 @@
     previewCard: document.getElementById("preview-card"),
     previewThumb: document.getElementById("preview-thumb"),
     previewThumbPlaceholder: document.getElementById("preview-thumb-placeholder"),
+    previewFileIcon: document.getElementById("preview-file-icon"),
     previewTitle: document.getElementById("preview-title"),
     previewClose: document.getElementById("preview-close"),
     previewUploader: document.getElementById("preview-uploader"),
     previewDuration: document.getElementById("preview-duration"),
     previewSite: document.getElementById("preview-site"),
     previewPlaylistBadge: document.getElementById("preview-playlist-badge"),
+    previewResumableBadge: document.getElementById("preview-resumable-badge"),
+    mediaOptionsWrap: document.getElementById("media-options-wrap"),
+    fileFilenameBlock: document.getElementById("file-filename-block"),
+    fileFilenameInput: document.getElementById("file-filename-input"),
     modeVideoBtn: document.getElementById("mode-video-btn"),
     modeAudioBtn: document.getElementById("mode-audio-btn"),
     videoContainerBlock: document.getElementById("video-container-block"),
@@ -49,20 +58,28 @@
     heightChips: document.getElementById("height-chips"),
     playlistToggleWrap: document.getElementById("playlist-toggle-wrap"),
     playlistCheckbox: document.getElementById("playlist-checkbox"),
+    scheduleCheckbox: document.getElementById("schedule-checkbox"),
     downloadBtn: document.getElementById("download-btn"),
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabDownloadsCount: document.getElementById("tab-downloads-count"),
     panelDownloads: document.getElementById("panel-downloads"),
     panelHistory: document.getElementById("panel-history"),
     panelSettings: document.getElementById("panel-settings"),
+    pauseAllBtn: document.getElementById("pause-all-btn"),
+    resumeAllBtn: document.getElementById("resume-all-btn"),
+    startScheduledBtn: document.getElementById("start-scheduled-btn"),
     clearJobsBtn: document.getElementById("clear-jobs-btn"),
     clearHistoryBtn: document.getElementById("clear-history-btn"),
     jobsList: document.getElementById("jobs-list"),
     historyList: document.getElementById("history-list"),
     settingDir: document.getElementById("setting-dir"),
     settingConcurrent: document.getElementById("setting-concurrent"),
+    settingSpeedLimit: document.getElementById("setting-speed-limit"),
     settingAria2: document.getElementById("setting-aria2"),
     settingAria2Hint: document.getElementById("setting-aria2-hint"),
+    settingScheduleEnabled: document.getElementById("setting-schedule-enabled"),
+    settingScheduleTime: document.getElementById("setting-schedule-time"),
+    settingShutdownWhenDone: document.getElementById("setting-shutdown-when-done"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     toastContainer: document.getElementById("toast-container"),
@@ -142,6 +159,10 @@
     return typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"));
   }
 
+  function updateShutdownBanner(pending) {
+    els.shutdownBanner.classList.toggle("hidden", !pending);
+  }
+
   function setAnalyzing(loading) {
     els.analyzeBtn.disabled = loading;
     els.urlInput.disabled = loading;
@@ -194,42 +215,76 @@
   }
 
   function renderPreview(info) {
-    els.previewTitle.textContent = info.title || "Başlıksız";
-    els.previewUploader.textContent = info.uploader || "";
-    els.previewDuration.textContent = formatDuration(info.duration);
-    els.previewSite.textContent = info.extractor || "";
+    const isFile = info.kind === "file";
+    els.scheduleCheckbox.checked = false;
 
-    if (isSafeHttpUrl(info.thumbnail)) {
-      els.previewThumb.src = info.thumbnail;
-      els.previewThumb.classList.remove("hidden");
-      els.previewThumbPlaceholder.classList.add("hidden");
-    } else {
+    if (isFile) {
+      const fname = info.title || "dosya";
+      els.previewTitle.textContent = fname;
+      els.previewUploader.textContent =
+        typeof info.filesize === "number" && info.filesize >= 0
+          ? formatBytes(info.filesize)
+          : "Boyut bilinmiyor";
+      els.previewDuration.textContent = info.content_type || "application/octet-stream";
+      els.previewSite.textContent = "";
+
       els.previewThumb.removeAttribute("src");
       els.previewThumb.classList.add("hidden");
-      els.previewThumbPlaceholder.classList.remove("hidden");
-    }
+      els.previewThumbPlaceholder.classList.add("hidden");
+      els.previewFileIcon.classList.remove("hidden");
 
-    if (info.is_playlist) {
-      const count = info.entry_count || 0;
-      els.previewPlaylistBadge.textContent = `Oynatma Listesi • ${count} video`;
-      els.previewPlaylistBadge.classList.remove("hidden");
-      els.playlistToggleWrap.classList.remove("hidden");
-      els.playlistCheckbox.checked = true;
-    } else {
       els.previewPlaylistBadge.classList.add("hidden");
       els.playlistToggleWrap.classList.add("hidden");
       els.playlistCheckbox.checked = false;
+      els.previewResumableBadge.classList.toggle("hidden", !info.resumable);
+
+      els.mediaOptionsWrap.classList.add("hidden");
+      els.fileFilenameBlock.classList.remove("hidden");
+      els.fileFilenameInput.value = fname;
+    } else {
+      els.previewTitle.textContent = info.title || "Başlıksız";
+      els.previewUploader.textContent = info.uploader || "";
+      els.previewDuration.textContent = formatDuration(info.duration);
+      els.previewSite.textContent = info.extractor || "";
+
+      els.previewFileIcon.classList.add("hidden");
+      els.previewResumableBadge.classList.add("hidden");
+      els.mediaOptionsWrap.classList.remove("hidden");
+      els.fileFilenameBlock.classList.add("hidden");
+
+      if (isSafeHttpUrl(info.thumbnail)) {
+        els.previewThumb.src = info.thumbnail;
+        els.previewThumb.classList.remove("hidden");
+        els.previewThumbPlaceholder.classList.add("hidden");
+      } else {
+        els.previewThumb.removeAttribute("src");
+        els.previewThumb.classList.add("hidden");
+        els.previewThumbPlaceholder.classList.remove("hidden");
+      }
+
+      if (info.is_playlist) {
+        const count = info.entry_count || 0;
+        els.previewPlaylistBadge.textContent = `Oynatma Listesi • ${count} video`;
+        els.previewPlaylistBadge.classList.remove("hidden");
+        els.playlistToggleWrap.classList.remove("hidden");
+        els.playlistCheckbox.checked = true;
+      } else {
+        els.previewPlaylistBadge.classList.add("hidden");
+        els.playlistToggleWrap.classList.add("hidden");
+        els.playlistCheckbox.checked = false;
+      }
+
+      renderHeightChips(info.heights, info.filesizes);
+      setMode(state.mode);
     }
 
-    renderHeightChips(info.heights, info.filesizes);
-    setMode(state.mode);
     els.previewCard.classList.remove("hidden");
   }
 
   async function handleAnalyze() {
     const url = els.urlInput.value.trim();
     if (!url) {
-      showToast("Lütfen bir video bağlantısı girin.", true);
+      showToast("Lütfen bir bağlantı girin.", true);
       return;
     }
     setAnalyzing(true);
@@ -255,21 +310,41 @@
       Notification.requestPermission().catch(() => {});
     }
 
+    const schedule = Boolean(els.scheduleCheckbox.checked);
+    const isFile = state.info.kind === "file";
+    let payload;
+
+    if (isFile) {
+      const fname = els.fileFilenameInput.value.trim() || state.info.title || "dosya";
+      payload = {
+        url: state.analyzedUrl,
+        kind: "file",
+        filename: fname,
+        title: fname,
+        schedule,
+      };
+    } else {
+      payload = {
+        url: state.analyzedUrl,
+        kind: "media",
+        title: state.info.title || state.analyzedUrl,
+        mode: state.mode,
+        height: state.mode === "video" ? state.selectedHeight : null,
+        container: els.containerSelect.value,
+        audio_format: els.audioFormatSelect.value,
+        playlist: Boolean(state.info.is_playlist && els.playlistCheckbox.checked),
+        schedule,
+      };
+    }
+
     els.downloadBtn.disabled = true;
     try {
       await apiRequest("/api/download", {
         method: "POST",
-        body: {
-          url: state.analyzedUrl,
-          title: state.info.title || state.analyzedUrl,
-          mode: state.mode,
-          height: state.mode === "video" ? state.selectedHeight : null,
-          container: els.containerSelect.value,
-          audio_format: els.audioFormatSelect.value,
-          playlist: Boolean(state.info.is_playlist && els.playlistCheckbox.checked),
-        },
+        body: payload,
       });
-      showToast("İndirme kuyruğa eklendi.");
+      showToast(schedule ? "İndirme zamanlandı." : "İndirme kuyruğa eklendi.");
+      els.scheduleCheckbox.checked = false;
       switchTab("downloads");
       pollJobs();
     } catch (err) {
@@ -332,11 +407,15 @@
 
       const sub = document.createElement("div");
       sub.className = "job-sub";
-      const fmtText =
-        job.mode === "audio"
-          ? `Ses • ${(job.audio_format || "mp3").toUpperCase()}`
-          : `${formatHeightLabel(job.height)} • ${(job.container || "mp4").toUpperCase()}`;
-      sub.textContent = job.playlist ? `${fmtText} • Oynatma Listesi` : fmtText;
+      if (job.kind === "file") {
+        sub.textContent = "Dosya";
+      } else {
+        const fmtText =
+          job.mode === "audio"
+            ? `Ses • ${(job.audio_format || "mp3").toUpperCase()}`
+            : `${formatHeightLabel(job.height)} • ${(job.container || "mp4").toUpperCase()}`;
+        sub.textContent = job.playlist ? `${fmtText} • Oynatma Listesi` : fmtText;
+      }
       titleWrap.appendChild(sub);
 
       const badge = document.createElement("span");
@@ -359,6 +438,10 @@
         if (isIndeterminate) {
           fillClass += " indeterminate";
         }
+      } else if (job.status === "paused") {
+        fillClass += " paused";
+      } else if (job.status === "scheduled") {
+        fillClass += " scheduled";
       } else if (job.status === "error") {
         fillClass += " error";
       } else if (job.status === "cancelled") {
@@ -385,6 +468,12 @@
         mSpeed.className = "accent";
         mSpeed.textContent = formatSpeed(job.speed);
         metrics.appendChild(mSpeed);
+      }
+
+      if (job.kind === "file" && job.status === "downloading" && job.connections > 0) {
+        const mConn = document.createElement("span");
+        mConn.textContent = `${job.connections} bağlantı`;
+        metrics.appendChild(mConn);
       }
 
       if (job.status === "downloading" && typeof job.eta === "number") {
@@ -415,12 +504,49 @@
       const actions = document.createElement("div");
       actions.className = "job-actions";
 
-      const isActive =
-        job.status === "queued" ||
-        job.status === "downloading" ||
-        job.status === "processing";
+      if (job.status === "downloading" || job.status === "queued") {
+        const pauseBtn = document.createElement("button");
+        pauseBtn.type = "button";
+        pauseBtn.className = "btn btn-secondary btn-sm";
+        pauseBtn.textContent = "Duraklat";
+        pauseBtn.addEventListener("click", () => pauseJob(job.id));
+        actions.appendChild(pauseBtn);
 
-      if (isActive) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-danger-ghost btn-sm";
+        cancelBtn.textContent = "İptal";
+        cancelBtn.addEventListener("click", () => cancelJob(job.id));
+        actions.appendChild(cancelBtn);
+      } else if (job.status === "processing") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-danger-ghost btn-sm";
+        cancelBtn.textContent = "İptal";
+        cancelBtn.addEventListener("click", () => cancelJob(job.id));
+        actions.appendChild(cancelBtn);
+      } else if (job.status === "paused") {
+        const resumeBtn = document.createElement("button");
+        resumeBtn.type = "button";
+        resumeBtn.className = "btn btn-secondary btn-sm";
+        resumeBtn.textContent = "Devam";
+        resumeBtn.addEventListener("click", () => resumeJob(job.id));
+        actions.appendChild(resumeBtn);
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-danger-ghost btn-sm";
+        cancelBtn.textContent = "İptal";
+        cancelBtn.addEventListener("click", () => cancelJob(job.id));
+        actions.appendChild(cancelBtn);
+      } else if (job.status === "scheduled") {
+        const startNowBtn = document.createElement("button");
+        startNowBtn.type = "button";
+        startNowBtn.className = "btn btn-secondary btn-sm";
+        startNowBtn.textContent = "Şimdi başlat";
+        startNowBtn.addEventListener("click", () => resumeJob(job.id));
+        actions.appendChild(startNowBtn);
+
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
         cancelBtn.className = "btn btn-danger-ghost btn-sm";
@@ -492,6 +618,54 @@
       // ignore transient poll errors
     } finally {
       state.polling = false;
+    }
+  }
+
+  async function pauseJob(id) {
+    try {
+      await apiRequest(`/api/jobs/${encodeURIComponent(id)}/pause`, { method: "POST" });
+      pollJobs();
+    } catch (err) {
+      showToast(err.message || "Duraklatılamadı.", true);
+    }
+  }
+
+  async function resumeJob(id) {
+    try {
+      await apiRequest(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
+      pollJobs();
+    } catch (err) {
+      showToast(err.message || "Devam ettirilemedi.", true);
+    }
+  }
+
+  async function pauseAllJobs() {
+    try {
+      await apiRequest("/api/jobs/pause-all", { method: "POST" });
+      showToast("Tüm aktif indirmeler duraklatıldı.");
+      pollJobs();
+    } catch (err) {
+      showToast(err.message || "Duraklatılamadı.", true);
+    }
+  }
+
+  async function resumeAllJobs() {
+    try {
+      await apiRequest("/api/jobs/resume-all", { method: "POST" });
+      showToast("Duraklatılan indirmeler devam ettirildi.");
+      pollJobs();
+    } catch (err) {
+      showToast(err.message || "Devam ettirilemedi.", true);
+    }
+  }
+
+  async function startScheduledJobs() {
+    try {
+      await apiRequest("/api/jobs/start-scheduled", { method: "POST" });
+      showToast("Zamanlanan indirmeler başlatıldı.");
+      pollJobs();
+    } catch (err) {
+      showToast(err.message || "Zamanlananlar başlatılamadı.", true);
     }
   }
 
@@ -577,8 +751,14 @@
 
       const sub = document.createElement("div");
       sub.className = "job-sub";
+      const typeLabel =
+        item.kind === "file" || item.mode === "file"
+          ? "Dosya"
+          : item.mode === "audio"
+          ? "Ses"
+          : formatHeightLabel(item.height);
       const parts = [
-        item.mode === "audio" ? "Ses" : formatHeightLabel(item.height),
+        typeLabel,
         item.size ? formatBytes(item.size) : null,
         formatDate(item.date),
       ].filter(Boolean);
@@ -620,19 +800,47 @@
       const cfg = await apiRequest("/api/settings");
       els.settingDir.value = cfg.download_dir || "";
       els.settingConcurrent.value = String(cfg.max_concurrent || 2);
+      els.settingSpeedLimit.value = String(cfg.speed_limit_kbps || 0);
       const aria2Available = cfg.aria2_available !== false;
       els.settingAria2.checked = cfg.use_aria2 !== false;
       els.settingAria2.disabled = !aria2Available;
       els.settingAria2Hint.classList.toggle("hidden", aria2Available);
+      els.settingScheduleEnabled.checked = Boolean(cfg.schedule_enabled);
+      els.settingScheduleTime.value = cfg.schedule_time || "02:00";
+      els.settingShutdownWhenDone.checked = Boolean(cfg.shutdown_when_done);
+      updateShutdownBanner(Boolean(cfg.shutdown_pending));
     } catch (err) {
       showToast(err.message || "Ayarlar yüklenemedi.", true);
+    }
+  }
+
+  async function pollShutdownStatus() {
+    try {
+      const cfg = await apiRequest("/api/settings");
+      updateShutdownBanner(Boolean(cfg.shutdown_pending));
+    } catch (_) {
+      // ignore transient poll errors
+    }
+  }
+
+  async function abortShutdown() {
+    try {
+      await apiRequest("/api/abort-shutdown", { method: "POST" });
+      updateShutdownBanner(false);
+      showToast("Bilgisayar kapatma iptal edildi.");
+    } catch (err) {
+      showToast(err.message || "Kapatma iptal edilemedi.", true);
     }
   }
 
   async function saveSettings() {
     const download_dir = els.settingDir.value.trim();
     const max_concurrent = parseInt(els.settingConcurrent.value, 10);
+    const speed_limit_kbps = parseInt(els.settingSpeedLimit.value || "0", 10);
     const use_aria2 = Boolean(els.settingAria2.checked);
+    const schedule_enabled = Boolean(els.settingScheduleEnabled.checked);
+    const schedule_time = (els.settingScheduleTime.value || "02:00").trim();
+    const shutdown_when_done = Boolean(els.settingShutdownWhenDone.checked);
 
     if (!download_dir) {
       showToast("İndirme klasörü boş olamaz.", true);
@@ -642,11 +850,27 @@
       showToast("Eşzamanlı indirme sayısı 1 ile 5 arasında olmalıdır.", true);
       return;
     }
+    if (!Number.isInteger(speed_limit_kbps) || speed_limit_kbps < 0 || speed_limit_kbps > 1000000) {
+      showToast("Hız sınırı 0 ile 1000000 KB/s arasında olmalıdır.", true);
+      return;
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule_time)) {
+      showToast("Geçerli bir zamanlayıcı saati girin (SS:DD).", true);
+      return;
+    }
 
     try {
       await apiRequest("/api/settings", {
         method: "POST",
-        body: { download_dir, max_concurrent, use_aria2 },
+        body: {
+          download_dir,
+          max_concurrent,
+          use_aria2,
+          speed_limit_kbps,
+          schedule_enabled,
+          schedule_time,
+          shutdown_when_done,
+        },
       });
       showToast("Ayarlar kaydedildi.");
     } catch (err) {
@@ -678,6 +902,8 @@
   }
 
   // Event bindings
+  els.abortShutdownBtn.addEventListener("click", abortShutdown);
+
   els.pasteBtn.addEventListener("click", async () => {
     try {
       if (!navigator.clipboard || !navigator.clipboard.readText) {
@@ -715,6 +941,9 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   }
 
+  els.pauseAllBtn.addEventListener("click", pauseAllJobs);
+  els.resumeAllBtn.addEventListener("click", resumeAllJobs);
+  els.startScheduledBtn.addEventListener("click", startScheduledJobs);
   els.clearJobsBtn.addEventListener("click", clearJobs);
   els.clearHistoryBtn.addEventListener("click", clearHistory);
   els.saveSettingsBtn.addEventListener("click", saveSettings);
@@ -724,4 +953,5 @@
   loadSettings();
   pollJobs();
   setInterval(pollJobs, 1000);
+  setInterval(pollShutdownStatus, 5000);
 })();

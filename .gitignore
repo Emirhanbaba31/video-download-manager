@@ -5,4 +5,5 @@ bin/
 installer_out/
 settings.json
 history.json
+jobs.json
 *.spec

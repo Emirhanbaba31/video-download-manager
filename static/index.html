@@ -8,6 +8,11 @@
 </head>
 <body>
   <div class="app-shell">
+    <div id="shutdown-banner" class="shutdown-banner hidden" role="alert">
+      <span class="shutdown-banner-text">Bilgisayar 2 dakika içinde kapanacak</span>
+      <button type="button" id="abort-shutdown-btn" class="btn btn-danger-solid btn-sm">İptal et</button>
+    </div>
+
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
@@ -44,7 +49,7 @@
             type="url"
             id="url-input"
             class="text-input url-input"
-            placeholder="Video veya oynatma listesi bağlantısı yapıştırın (https://...)"
+            placeholder="Video, oynatma listesi veya dosya bağlantısı yapıştırın (https://...)"
             autocomplete="off"
             spellcheck="false"
           >
@@ -63,6 +68,15 @@
           <div class="thumb-wrap" id="preview-thumb-wrap">
             <img id="preview-thumb" alt="Video önizleme" class="hidden">
             <div class="thumb-placeholder" id="preview-thumb-placeholder">Önizleme Yok</div>
+            <div class="file-icon-box hidden" id="preview-file-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <path d="M12 18v-6"></path>
+                <polyline points="9 15 12 18 15 15"></polyline>
+              </svg>
+              <span class="file-icon-label mono">DOSYA</span>
+            </div>
           </div>
           <div class="preview-meta">
             <div class="preview-title-row">
@@ -74,41 +88,49 @@
               <span class="meta-chip mono" id="preview-duration"></span>
               <span class="meta-chip mono" id="preview-site"></span>
               <span class="meta-chip badge-playlist hidden" id="preview-playlist-badge"></span>
+              <span class="meta-chip badge-playlist hidden" id="preview-resumable-badge">Devam ettirilebilir</span>
             </div>
           </div>
         </div>
 
-        <div class="options-grid">
-          <div class="option-block">
-            <label class="option-label">Mod</label>
-            <div class="segmented" role="group" aria-label="İndirme modu">
-              <button type="button" class="seg-btn active" data-mode="video" id="mode-video-btn">Video</button>
-              <button type="button" class="seg-btn" data-mode="audio" id="mode-audio-btn">Sadece Ses</button>
+        <div id="media-options-wrap">
+          <div class="options-grid">
+            <div class="option-block">
+              <label class="option-label">Mod</label>
+              <div class="segmented" role="group" aria-label="İndirme modu">
+                <button type="button" class="seg-btn active" data-mode="video" id="mode-video-btn">Video</button>
+                <button type="button" class="seg-btn" data-mode="audio" id="mode-audio-btn">Sadece Ses</button>
+              </div>
+            </div>
+
+            <div class="option-block" id="video-container-block">
+              <label class="option-label" for="container-select">Kapsayıcı</label>
+              <select id="container-select" class="select-input mono">
+                <option value="mp4">MP4</option>
+                <option value="mkv">MKV</option>
+                <option value="webm">WEBM</option>
+              </select>
+            </div>
+
+            <div class="option-block hidden" id="audio-format-block">
+              <label class="option-label" for="audio-format-select">Ses Formatı</label>
+              <select id="audio-format-select" class="select-input mono">
+                <option value="mp3">MP3</option>
+                <option value="m4a">M4A</option>
+                <option value="opus">OPUS</option>
+              </select>
             </div>
           </div>
 
-          <div class="option-block" id="video-container-block">
-            <label class="option-label" for="container-select">Kapsayıcı</label>
-            <select id="container-select" class="select-input mono">
-              <option value="mp4">MP4</option>
-              <option value="mkv">MKV</option>
-              <option value="webm">WEBM</option>
-            </select>
-          </div>
-
-          <div class="option-block hidden" id="audio-format-block">
-            <label class="option-label" for="audio-format-select">Ses Formatı</label>
-            <select id="audio-format-select" class="select-input mono">
-              <option value="mp3">MP3</option>
-              <option value="m4a">M4A</option>
-              <option value="opus">OPUS</option>
-            </select>
+          <div class="option-block" id="video-heights-block">
+            <label class="option-label">Çözünürlük</label>
+            <div class="chips-wrap" id="height-chips"></div>
           </div>
         </div>
 
-        <div class="option-block" id="video-heights-block">
-          <label class="option-label">Çözünürlük</label>
-          <div class="chips-wrap" id="height-chips"></div>
+        <div class="option-block hidden" id="file-filename-block">
+          <label class="option-label" for="file-filename-input">Dosya Adı</label>
+          <input type="text" id="file-filename-input" class="text-input mono" spellcheck="false" autocomplete="off">
         </div>
 
         <div class="preview-footer">
@@ -116,9 +138,15 @@
             <input type="checkbox" id="playlist-checkbox" checked>
             <span>Tüm listeyi indir</span>
           </label>
-          <button type="button" id="download-btn" class="btn btn-primary btn-download">
-            İndir
-          </button>
+          <div class="preview-footer-actions">
+            <label class="checkbox-label" id="schedule-toggle-wrap">
+              <input type="checkbox" id="schedule-checkbox">
+              <span>Zamanla</span>
+            </label>
+            <button type="button" id="download-btn" class="btn btn-primary btn-download">
+              İndir
+            </button>
+          </div>
         </div>
       </section>
 
@@ -137,7 +165,12 @@
       <section class="tab-panel" id="panel-downloads" role="tabpanel">
         <div class="panel-toolbar">
           <h3 class="panel-title">İndirme Kuyruğu</h3>
-          <button type="button" id="clear-jobs-btn" class="btn btn-ghost btn-sm">Bitenleri Temizle</button>
+          <div class="toolbar-actions">
+            <button type="button" id="pause-all-btn" class="btn btn-ghost btn-sm">Tümünü duraklat</button>
+            <button type="button" id="resume-all-btn" class="btn btn-ghost btn-sm">Tümünü devam ettir</button>
+            <button type="button" id="start-scheduled-btn" class="btn btn-ghost btn-sm">Zamanlananları başlat</button>
+            <button type="button" id="clear-jobs-btn" class="btn btn-ghost btn-sm">Bitenleri Temizle</button>
+          </div>
         </div>
         <div id="jobs-list" class="items-list"></div>
       </section>
@@ -164,11 +197,32 @@
             <input type="number" id="setting-concurrent" class="text-input mono narrow-input" min="1" max="5" step="1">
           </div>
           <div class="form-group">
+            <label class="option-label" for="setting-speed-limit">Hız Sınırı (KB/s, 0 = sınırsız)</label>
+            <input type="number" id="setting-speed-limit" class="text-input mono narrow-input" min="0" max="1000000" step="1" value="0">
+          </div>
+          <div class="form-group">
             <label class="checkbox-label">
               <input type="checkbox" id="setting-aria2" checked>
               <span>aria2c ile hızlı indirme (16 bağlantı)</span>
             </label>
             <div id="setting-aria2-hint" class="setting-hint hidden">aria2c bulunamadı</div>
+          </div>
+          <div class="form-group settings-section">
+            <label class="option-label">Zamanlayıcı</label>
+            <div class="scheduler-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="setting-schedule-enabled">
+                <span>Zamanlayıcıyı etkinleştir</span>
+              </label>
+              <input type="time" id="setting-schedule-time" class="text-input mono time-input" value="02:00">
+            </div>
+            <div class="scheduler-shutdown-wrap">
+              <label class="checkbox-label">
+                <input type="checkbox" id="setting-shutdown-when-done">
+                <span>Bitince bilgisayarı kapat</span>
+              </label>
+              <div class="setting-hint setting-warning">Dikkat: Zamanlanan tüm indirmeler tamamlandığında bilgisayar 2 dakika içinde kapatılır.</div>
+            </div>
           </div>
           <div class="settings-actions">
             <button type="button" id="save-settings-btn" class="btn btn-primary">Kaydet</button>
