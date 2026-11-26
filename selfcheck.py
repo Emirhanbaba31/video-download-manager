@@ -56,6 +56,10 @@ print("OK file:", fjob["filename"], os.path.getsize(fjob["filename"]), "bytes")
 
 # big download, throttled to 2 MB/s so it stays active: downloading -> pause -> resume (continues) -> cancel
 cfg = call("/api/settings")[1]
+for leftover in ("python-3.12.8-amd64.exe", "python-3.12.8-amd64.exe.aria2"):  # a complete earlier copy would finish instantly
+    p = os.path.join(cfg["download_dir"], leftover)
+    if os.path.exists(p):
+        os.remove(p)
 assert call("/api/settings", {"download_dir": cfg["download_dir"], "max_concurrent": cfg["max_concurrent"], "speed_limit_kbps": 2048})[0] == 200
 st, r = call("/api/download", {"url": FILE_100MB, "kind": "file"})
 assert st == 200 and "id" in r, r
@@ -67,7 +71,7 @@ for _ in range(30):
     time.sleep(0.5)
 assert bjob["status"] == "downloading", bjob
 
-time.sleep(3)
+time.sleep(9)  # aria2 bursts at start, then throttles until the average settles at the limit
 bjob = next(j for j in call("/api/jobs")[1] if j["id"] == big_id)
 assert bjob["speed"] and bjob["speed"] < 2.6 * 1024 * 1024, ("speed limit not applied", bjob["speed"])
 st, _ = call(f"/api/jobs/{big_id}/pause", {}, method="POST")

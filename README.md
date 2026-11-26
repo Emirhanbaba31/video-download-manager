@@ -18,5 +18,9 @@ Release'teki `VDM-Setup-x.y.z.exe` dosyasını çalıştırın. ffmpeg ve aria2c
 
 ## Özellikler
 - Video (çözünürlük, MP4/MKV/WEBM) veya sadece ses (MP3/M4A/OPUS), oynatma listeleri
-- aria2c ile 16 bağlantılı hızlı indirme, HLS/DASH için 8 paralel parça
+- aria2c ile 8 bağlantılı parçalı indirme, duraklat/devam (uygulama kapansa da kaldığı yerden), hız sınırı, zamanlayıcı
+- HLS/DASH için 8 paralel parça
+- Uygulama içi tarayıcı: sayfadaki video/ses/dosyaları bulup listeler
+- Chrome eklentisi (`extension/`): videonun üstünde indirme butonu, sağ tık menüsü, medya yakalama
+- Pano takibi, sistem tepsisi, Windows ile başlatma
 - Kuyruk, iptal/tekrar, geçmiş, ayarlar (`settings.json`, `history.json` exe'nin yanında)

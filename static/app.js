@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  const H = window.VDMHelpers;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const BASE_TITLE = "VDM // Video Download Manager";
+  const SPARK_SAMPLES = 30;
+  const TOAST_DURATION_MS = 3800;
+
   const STATUS_LABELS = {
     queued: "Sırada",
     downloading: "İndiriliyor",
@@ -12,6 +18,17 @@
     cancelled: "İptal",
   };
 
+  const STATUS_ICONS = {
+    queued: "ic-clock",
+    downloading: "ic-download",
+    processing: "ic-bolt",
+    paused: "ic-pause",
+    scheduled: "ic-clock",
+    finished: "ic-check",
+    error: "ic-alert",
+    cancelled: "ic-stop",
+  };
+
   const state = {
     analyzedUrl: "",
     pendingRefererUrl: "",
@@ -20,23 +37,44 @@
     mode: "video",
     selectedHeight: null,
     activeTab: "downloads",
+    activeCategory: "all",
+    searchDownloads: "",
+    searchHistory: "",
+    sortBy: "date-desc",
     jobs: [],
+    historyItems: [],
+    visibleJobIds: [],
+    selectedJobIds: new Set(),
+    lastSelectedId: null,
     prevStatuses: new Map(),
+    jobSpeedHistory: new Map(),
+    totalSpeedHistory: [],
     polling: false,
     pollingOffers: false,
+    dragDepth: 0,
   };
 
+  // Keyed DOM row registry so polling updates in place with zero hover/focus flicker
+  const jobRows = new Map();
+
   const els = {
+    srAnnouncer: document.getElementById("sr-announcer"),
+    dropOverlay: document.getElementById("drop-overlay"),
     shutdownBanner: document.getElementById("shutdown-banner"),
     abortShutdownBtn: document.getElementById("abort-shutdown-btn"),
     statActive: document.getElementById("stat-active"),
+    statQueued: document.getElementById("stat-queued"),
     statSpeed: document.getElementById("stat-speed"),
     statCompleted: document.getElementById("stat-completed"),
+    totalSpeedSparkWrap: document.getElementById("total-speed-spark-wrap"),
+    btnQuit: document.getElementById("btn-quit"),
     urlInput: document.getElementById("url-input"),
     pasteBtn: document.getElementById("paste-btn"),
     analyzeBtn: document.getElementById("analyze-btn"),
     analyzeSpinner: document.getElementById("analyze-spinner"),
+    analyzeIcon: document.getElementById("analyze-icon"),
     analyzeBtnText: document.getElementById("analyze-btn-text"),
+    previewSkeleton: document.getElementById("preview-skeleton"),
     previewCard: document.getElementById("preview-card"),
     previewThumb: document.getElementById("preview-thumb"),
     previewThumbPlaceholder: document.getElementById("preview-thumb-placeholder"),
@@ -65,10 +103,23 @@
     downloadBtn: document.getElementById("download-btn"),
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabDownloadsCount: document.getElementById("tab-downloads-count"),
+    tabHistoryCount: document.getElementById("tab-history-count"),
+    categoryList: document.getElementById("category-list"),
+    mobileCategories: document.getElementById("mobile-categories"),
     panelDownloads: document.getElementById("panel-downloads"),
     panelBrowser: document.getElementById("panel-browser"),
     panelHistory: document.getElementById("panel-history"),
     panelSettings: document.getElementById("panel-settings"),
+    downloadsSearch: document.getElementById("downloads-search"),
+    downloadsSort: document.getElementById("downloads-sort"),
+    historySearch: document.getElementById("history-search"),
+    bulkBar: document.getElementById("bulk-bar"),
+    bulkCount: document.getElementById("bulk-count"),
+    bulkPauseBtn: document.getElementById("bulk-pause-btn"),
+    bulkResumeBtn: document.getElementById("bulk-resume-btn"),
+    bulkCancelBtn: document.getElementById("bulk-cancel-btn"),
+    bulkRemoveBtn: document.getElementById("bulk-remove-btn"),
+    bulkClearSelBtn: document.getElementById("bulk-clear-sel-btn"),
     browserUrlInput: document.getElementById("browser-url-input"),
     browserGoBtn: document.getElementById("browser-go-btn"),
     browserQuickLinks: document.getElementById("browser-quick-links"),
@@ -90,6 +141,8 @@
     settingMinimizeToTray: document.getElementById("setting-minimize-to-tray"),
     settingClipboardWatch: document.getElementById("setting-clipboard-watch"),
     settingStartWithWindows: document.getElementById("setting-start-with-windows"),
+    settingSoundEffects: document.getElementById("setting-sound-effects"),
+    testSoundBtn: document.getElementById("test-sound-btn"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     settingExtensionDir: document.getElementById("setting-extension-dir"),
@@ -98,20 +151,107 @@
     toastContainer: document.getElementById("toast-container"),
   };
 
-  function showToast(message, isError = false) {
-    const div = document.createElement("div");
-    div.className = isError ? "toast error" : "toast";
-    div.textContent = message;
-    els.toastContainer.appendChild(div);
-    setTimeout(() => {
-      div.remove();
-    }, 3600);
+  // Header total speed sparkline
+  const totalSpark = H.createSparklineSvg(108, 30, "sparkline-svg");
+  els.totalSpeedSparkWrap.appendChild(totalSpark.svg);
+  H.updateSparkline(totalSpark, [], SPARK_SAMPLES);
+
+  function announce(text) {
+    if (!els.srAnnouncer) return;
+    els.srAnnouncer.textContent = "";
+    requestAnimationFrame(() => {
+      els.srAnnouncer.textContent = text;
+    });
+  }
+
+  function showToast(message, variantOrError = false) {
+    const type =
+      typeof variantOrError === "string"
+        ? variantOrError
+        : variantOrError
+        ? "error"
+        : "success";
+
+    while (els.toastContainer.children.length >= 5) {
+      els.toastContainer.firstElementChild.remove();
+    }
+
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.setAttribute("role", type === "error" ? "alert" : "status");
+
+    const iconName =
+      type === "error"
+        ? "ic-alert"
+        : type === "warning"
+        ? "ic-alert"
+        : type === "info"
+        ? "ic-bolt"
+        : "ic-check";
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "toast-icon";
+    iconWrap.appendChild(H.createIcon(iconName));
+    toast.appendChild(iconWrap);
+
+    const msg = document.createElement("span");
+    msg.className = "toast-msg";
+    msg.textContent = message;
+    toast.appendChild(msg);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close";
+    closeBtn.setAttribute("aria-label", "Bildirimi kapat");
+    closeBtn.appendChild(H.createIcon("ic-x"));
+    toast.appendChild(closeBtn);
+
+    const prog = document.createElement("div");
+    prog.className = "toast-progress";
+    const bar = document.createElement("div");
+    bar.className = "toast-progress-bar";
+    prog.appendChild(bar);
+    toast.appendChild(prog);
+
+    els.toastContainer.appendChild(toast);
+
+    let remaining = TOAST_DURATION_MS;
+    let startedAt = Date.now();
+    let timer = null;
+    let dismissed = false;
+
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(timer);
+      toast.classList.add("toast-out");
+      setTimeout(() => toast.remove(), 190);
+    };
+
+    const startTimer = () => {
+      startedAt = Date.now();
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, remaining);
+    };
+
+    const pauseTimer = () => {
+      if (dismissed) return;
+      clearTimeout(timer);
+      remaining = Math.max(250, remaining - (Date.now() - startedAt));
+    };
+
+    closeBtn.addEventListener("click", dismiss);
+    toast.addEventListener("mouseenter", pauseTimer);
+    toast.addEventListener("mouseleave", startTimer);
+    toast.addEventListener("focusin", pauseTimer);
+    toast.addEventListener("focusout", startTimer);
+
+    startTimer();
   }
 
   async function apiRequest(path, options = {}) {
     const opts = {
       method: options.method || "GET",
-      // server requires this header on writes (blocks cross-site requests)
       headers: { "Content-Type": "application/json" },
     };
     if (options.body !== undefined) {
@@ -154,11 +294,30 @@
     return `${formatBytes(bps)}/s`;
   }
 
+  function formatSizePair(downloaded, total) {
+    if (!total || !isFinite(total)) return formatBytes(downloaded || 0);
+    if (total >= 1024 * 1024 && total < 1024 * 1024 * 1024) {
+      const dlMb = ((downloaded || 0) / (1024 * 1024)).toFixed(1);
+      const totMb = (total / (1024 * 1024)).toFixed(1);
+      return `${dlMb} / ${totMb} MB`;
+    }
+    return `${formatBytes(downloaded || 0)} / ${formatBytes(total)}`;
+  }
+
   function formatHeightLabel(h) {
     if (h === null || h === undefined) return "En İyi";
-    if (h === 2160) return "4K";
-    if (h === 1440) return "2K";
+    if (h === 2160) return "2160p";
+    if (h === 1440) return "1440p";
     return `${h}p`;
+  }
+
+  function getQualityBadge(h) {
+    if (h === null || h === undefined) return { text: "OTO", cls: "badge-auto" };
+    if (h >= 2160) return { text: "4K", cls: "badge-4k" };
+    if (h >= 1440) return { text: "2K", cls: "badge-2k" };
+    if (h >= 1080) return { text: "Full HD", cls: "badge-fhd" };
+    if (h >= 720) return { text: "HD", cls: "badge-hd" };
+    return null;
   }
 
   function formatDate(iso) {
@@ -172,6 +331,12 @@
     return typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"));
   }
 
+  function isEditableTarget(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
   function updateShutdownBanner(pending) {
     els.shutdownBanner.classList.toggle("hidden", !pending);
   }
@@ -180,33 +345,71 @@
     els.analyzeBtn.disabled = loading;
     els.urlInput.disabled = loading;
     els.analyzeSpinner.classList.toggle("hidden", !loading);
+    els.analyzeIcon.classList.toggle("hidden", loading);
     els.analyzeBtnText.textContent = loading ? "Analiz ediliyor..." : "Analiz Et";
+    if (loading) {
+      els.previewCard.classList.add("hidden");
+      els.previewSkeleton.classList.remove("hidden");
+      announce("Bağlantı analiz ediliyor");
+    } else {
+      els.previewSkeleton.classList.add("hidden");
+    }
   }
 
-  function setMode(mode) {
-    state.mode = mode;
-    const isVideo = mode === "video";
+  function setMode(mode, persist = true) {
+    state.mode = mode === "audio" ? "audio" : "video";
+    const isVideo = state.mode === "video";
     els.modeVideoBtn.classList.toggle("active", isVideo);
     els.modeAudioBtn.classList.toggle("active", !isVideo);
+    els.modeVideoBtn.setAttribute("aria-pressed", String(isVideo));
+    els.modeAudioBtn.setAttribute("aria-pressed", String(!isVideo));
     els.videoContainerBlock.classList.toggle("hidden", !isVideo);
     els.videoHeightsBlock.classList.toggle("hidden", !isVideo);
     els.audioFormatBlock.classList.toggle("hidden", isVideo);
+    if (persist) H.saveDownloadPrefs({ mode: state.mode });
   }
 
-  function renderHeightChips(heights, filesizes) {
+  function resolveInitialHeight(availableHeights, savedHeight) {
+    if (savedHeight === undefined || savedHeight === null) return null;
+    if (availableHeights.includes(savedHeight)) return savedHeight;
+    // Closest available resolution <= saved preference
+    let best = null;
+    for (const h of availableHeights) {
+      if (h <= savedHeight && (best === null || h > best)) best = h;
+    }
+    return best;
+  }
+
+  function renderHeightChips(heights, filesizes, savedHeight) {
     els.heightChips.replaceChildren();
-    const list = [null, ...(Array.isArray(heights) ? heights : [])];
-    state.selectedHeight = null;
+    const cleanHeights = Array.isArray(heights) ? heights : [];
+    const list = [null, ...cleanHeights];
+    state.selectedHeight = resolveInitialHeight(cleanHeights, savedHeight);
 
     for (const h of list) {
+      const isSelected = h === state.selectedHeight;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = h === state.selectedHeight ? "height-chip active" : "height-chip";
+      btn.className = isSelected ? "height-chip active" : "height-chip";
+      btn.setAttribute("aria-pressed", String(isSelected));
+
+      const top = document.createElement("span");
+      top.className = "chip-top";
 
       const main = document.createElement("span");
       main.className = "chip-main";
       main.textContent = formatHeightLabel(h);
-      btn.appendChild(main);
+      top.appendChild(main);
+
+      const badge = getQualityBadge(h);
+      if (badge) {
+        const b = document.createElement("span");
+        b.className = `chip-badge ${badge.cls}`;
+        b.textContent = badge.text;
+        top.appendChild(b);
+      }
+
+      btn.appendChild(top);
 
       if (h !== null && filesizes && filesizes[String(h)]) {
         const sub = document.createElement("span");
@@ -217,14 +420,24 @@
 
       btn.addEventListener("click", () => {
         state.selectedHeight = h;
+        H.saveDownloadPrefs({ height: h });
         for (const child of els.heightChips.children) {
-          child.classList.remove("active");
+          const active = child === btn;
+          child.classList.toggle("active", active);
+          child.setAttribute("aria-pressed", String(active));
         }
-        btn.classList.add("active");
       });
 
       els.heightChips.appendChild(btn);
     }
+  }
+
+  function applySavedPrefsToControls() {
+    const prefs = H.loadDownloadPrefs();
+    if (prefs.container) els.containerSelect.value = prefs.container;
+    if (prefs.audio_format) els.audioFormatSelect.value = prefs.audio_format;
+    if (prefs.mode) setMode(prefs.mode, false);
+    return prefs;
   }
 
   function renderPreview(info) {
@@ -255,6 +468,7 @@
       els.fileFilenameBlock.classList.remove("hidden");
       els.fileFilenameInput.value = fname;
     } else {
+      const prefs = applySavedPrefsToControls();
       els.previewTitle.textContent = info.title || "Başlıksız";
       els.previewUploader.textContent = info.uploader || "";
       els.previewDuration.textContent = formatDuration(info.duration);
@@ -269,6 +483,7 @@
         els.previewThumb.src = info.thumbnail;
         els.previewThumb.classList.remove("hidden");
         els.previewThumbPlaceholder.classList.add("hidden");
+        H.rememberThumbnail(`url:${state.analyzedUrl}`, info.thumbnail);
       } else {
         els.previewThumb.removeAttribute("src");
         els.previewThumb.classList.add("hidden");
@@ -287,17 +502,19 @@
         els.playlistCheckbox.checked = false;
       }
 
-      renderHeightChips(info.heights, info.filesizes);
-      setMode(state.mode);
+      renderHeightChips(info.heights, info.filesizes, prefs.height);
+      setMode(prefs.mode || state.mode, false);
     }
 
     els.previewCard.classList.remove("hidden");
+    announce(`Analiz tamamlandı: ${info.title || "hazır"}`);
   }
 
   async function handleAnalyze() {
     const url = els.urlInput.value.trim();
     if (!url) {
-      showToast("Lütfen bir bağlantı girin.", true);
+      showToast("Lütfen bir bağlantı girin.", "error");
+      els.urlInput.focus();
       return;
     }
     const referer = state.pendingRefererUrl === url ? state.pendingReferer : null;
@@ -315,7 +532,8 @@
       state.info = info;
       renderPreview(info);
     } catch (err) {
-      showToast(err.message || "Analiz başarısız oldu.", true);
+      showToast(err.message || "Analiz başarısız oldu.", "error");
+      announce("Analiz başarısız oldu");
     } finally {
       setAnalyzing(false);
     }
@@ -343,6 +561,12 @@
         schedule,
       };
     } else {
+      H.saveDownloadPrefs({
+        mode: state.mode,
+        height: state.selectedHeight,
+        container: els.containerSelect.value,
+        audio_format: els.audioFormatSelect.value,
+      });
       payload = {
         url: state.analyzedUrl,
         kind: "media",
@@ -361,250 +585,822 @@
 
     els.downloadBtn.disabled = true;
     try {
-      await apiRequest("/api/download", {
+      const created = await apiRequest("/api/download", {
         method: "POST",
         body: payload,
       });
-      showToast(schedule ? "İndirme zamanlandı." : "İndirme kuyruğa eklendi.");
+      if (created && created.id && !isFile && isSafeHttpUrl(state.info.thumbnail)) {
+        H.rememberThumbnail(`id:${created.id}`, state.info.thumbnail);
+      }
+      showToast(schedule ? "İndirme zamanlandı." : "İndirme kuyruğa eklendi.", "success");
       els.scheduleCheckbox.checked = false;
       switchTab("downloads");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "İndirme başlatılamadı.", true);
+      showToast(err.message || "İndirme başlatılamadı.", "error");
     } finally {
       els.downloadBtn.disabled = false;
     }
   }
 
+  function updateDocumentTitle(jobs) {
+    let dlBytes = 0;
+    let totBytes = 0;
+    let pctSum = 0;
+    let activeCount = 0;
+
+    for (const j of jobs) {
+      if (j.status === "downloading" || j.status === "processing") {
+        activeCount++;
+        const p = Math.max(0, Math.min(100, Number(j.percent) || 0));
+        pctSum += p;
+        if (typeof j.total_bytes === "number" && j.total_bytes > 0) {
+          totBytes += j.total_bytes;
+          dlBytes += Math.min(j.total_bytes, Number(j.downloaded_bytes) || 0);
+        }
+      }
+    }
+
+    if (activeCount === 0) {
+      document.title = BASE_TITLE;
+      return;
+    }
+
+    const overall =
+      totBytes > 0 ? Math.round((dlBytes * 100) / totBytes) : Math.round(pctSum / activeCount);
+    document.title = `(${Math.max(0, Math.min(100, overall))}%) VDM`;
+  }
+
+  function updateCategoryCounts(jobs) {
+    const counts = {
+      all: jobs.length,
+      video: 0,
+      audio: 0,
+      documents: 0,
+      programs: 0,
+      archives: 0,
+      other: 0,
+    };
+    for (const job of jobs) {
+      const cat = H.classifyJob(job);
+      if (counts[cat] !== undefined) counts[cat]++;
+    }
+    const badges = document.querySelectorAll("[data-cat-count]");
+    for (const el of badges) {
+      const cat = el.dataset.catCount;
+      el.textContent = String(counts[cat] || 0);
+    }
+  }
+
   function updateStats(jobs) {
     let active = 0;
+    let queued = 0;
     let totalSpeed = 0;
     let completed = 0;
 
     for (const j of jobs) {
-      if (j.status === "queued" || j.status === "downloading" || j.status === "processing") {
+      if (j.status === "downloading" || j.status === "processing") {
         active++;
-        if (typeof j.speed === "number" && isFinite(j.speed)) {
+        if (typeof j.speed === "number" && isFinite(j.speed) && j.speed > 0) {
           totalSpeed += j.speed;
         }
+      } else if (j.status === "queued" || j.status === "scheduled") {
+        queued++;
       } else if (j.status === "finished") {
         completed++;
       }
     }
 
+    state.totalSpeedHistory.push(totalSpeed);
+    if (state.totalSpeedHistory.length > SPARK_SAMPLES) {
+      state.totalSpeedHistory.shift();
+    }
+    H.updateSparkline(totalSpark, state.totalSpeedHistory, SPARK_SAMPLES);
+
     els.statActive.textContent = String(active);
+    els.statQueued.textContent = String(queued);
     els.statSpeed.textContent = formatSpeed(totalSpeed);
+    els.statSpeed.classList.toggle("live", totalSpeed > 0);
     els.statCompleted.textContent = String(completed);
     els.tabDownloadsCount.textContent = String(jobs.length);
+
+    updateCategoryCounts(jobs);
+    updateDocumentTitle(jobs);
   }
 
-  function renderJobs(jobs) {
-    els.jobsList.replaceChildren();
-    if (!jobs.length) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = "Henüz aktif veya tamamlanmış indirme yok.";
-      els.jobsList.appendChild(empty);
+  function setCategory(cat) {
+    state.activeCategory = cat;
+    for (const btn of document.querySelectorAll("[data-category]")) {
+      const isActive = btn.dataset.category === cat;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
+    }
+    if (state.activeTab !== "downloads") {
+      switchTab("downloads");
+    }
+    renderJobs();
+  }
+
+  function getFilteredSortedJobs() {
+    const q = state.searchDownloads.trim().toLowerCase();
+    const filtered = state.jobs.filter((job) => {
+      if (state.activeCategory !== "all" && H.classifyJob(job) !== state.activeCategory) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${job.title || ""} ${job.filename || ""} ${job.url || ""} ${job.container || ""} ${job.audio_format || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const sorted = filtered.slice();
+    switch (state.sortBy) {
+      case "date-asc":
+        sorted.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+        break;
+      case "name-asc":
+        sorted.sort((a, b) => (a.title || a.url || "").localeCompare(b.title || b.url || "", "tr"));
+        break;
+      case "name-desc":
+        sorted.sort((a, b) => (b.title || b.url || "").localeCompare(a.title || a.url || "", "tr"));
+        break;
+      case "size-desc":
+        sorted.sort(
+          (a, b) =>
+            (b.total_bytes || b.downloaded_bytes || 0) -
+            (a.total_bytes || a.downloaded_bytes || 0)
+        );
+        break;
+      case "progress-desc":
+        sorted.sort((a, b) => {
+          const pa = a.status === "finished" ? 100 : Number(a.percent) || 0;
+          const pb = b.status === "finished" ? 100 : Number(b.percent) || 0;
+          return pb - pa;
+        });
+        break;
+      case "date-desc":
+      default:
+        sorted.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+        break;
+    }
+    return sorted;
+  }
+
+  function buildEmptyIllustration(kind) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 120 84");
+    svg.setAttribute("width", "120");
+    svg.setAttribute("height", "84");
+    svg.setAttribute("class", "empty-illustration");
+    svg.setAttribute("aria-hidden", "true");
+
+    const addEl = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      svg.appendChild(node);
+    };
+
+    if (kind === "downloads") {
+      addEl("polygon", {
+        points: "60,8 92,26 92,58 60,76 28,58 28,26",
+        fill: "rgba(0,255,136,0.06)",
+        stroke: "currentColor",
+        "stroke-width": "1.6",
+        "stroke-dasharray": "4 3",
+      });
+      addEl("polygon", {
+        points: "60,18 82,31 82,53 60,66 38,53 38,31",
+        fill: "rgba(0,255,136,0.08)",
+        stroke: "currentColor",
+        "stroke-width": "1.5",
+      });
+      addEl("path", {
+        d: "M60 28v22m0 0l-9-9m9 9l9-9M48 56h24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2.2",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+    } else if (kind === "search") {
+      addEl("circle", {
+        cx: "54",
+        cy: "40",
+        r: "20",
+        fill: "rgba(0,255,136,0.07)",
+        stroke: "currentColor",
+        "stroke-width": "1.8",
+      });
+      addEl("path", {
+        d: "M69 55l14 14M47 40h14",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2.2",
+        "stroke-linecap": "round",
+      });
+    } else {
+      addEl("circle", {
+        cx: "60",
+        cy: "42",
+        r: "24",
+        fill: "rgba(0,255,136,0.06)",
+        stroke: "currentColor",
+        "stroke-width": "1.7",
+        "stroke-dasharray": "5 3",
+      });
+      addEl("path", {
+        d: "M60 28v15l10 6",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2.1",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+    }
+
+    return svg;
+  }
+
+  function createEmptyState(kind) {
+    const wrap = document.createElement("div");
+    wrap.className = "empty-state";
+    wrap.dataset.emptyKind = kind;
+    wrap.appendChild(buildEmptyIllustration(kind === "history-search" ? "search" : kind));
+
+    const title = document.createElement("h3");
+    title.className = "empty-title";
+
+    const sub = document.createElement("p");
+    sub.className = "empty-sub";
+
+    if (kind === "downloads") {
+      title.textContent = "İndirme kuyruğu hazır";
+      sub.textContent = "Başlamak için yukarıya bir video, oynatma listesi veya dosya bağlantısı yapıştırın.";
+      wrap.appendChild(title);
+      wrap.appendChild(sub);
+
+      const hints = document.createElement("div");
+      hints.className = "empty-hints";
+
+      const hint1 = document.createElement("span");
+      hint1.className = "empty-hint-pill";
+      const k1 = document.createElement("kbd");
+      k1.textContent = "Ctrl+V";
+      hint1.appendChild(k1);
+      hint1.appendChild(document.createTextNode("Herhangi bir yerde yapıştırıp analiz et"));
+
+      const hint2 = document.createElement("span");
+      hint2.className = "empty-hint-pill";
+      hint2.appendChild(H.createIcon("ic-link"));
+      hint2.appendChild(document.createTextNode("Bağlantıyı pencereye sürükleyip bırak"));
+
+      hints.appendChild(hint1);
+      hints.appendChild(hint2);
+      wrap.appendChild(hints);
+    } else if (kind === "search") {
+      title.textContent = "Eşleşen indirme bulunamadı";
+      sub.textContent = "Seçili kategori veya arama filtresiyle eşleşen bir kayıt yok.";
+      wrap.appendChild(title);
+      wrap.appendChild(sub);
+
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "btn btn-secondary btn-sm";
+      resetBtn.textContent = "Filtreleri Temizle";
+      resetBtn.addEventListener("click", () => {
+        state.searchDownloads = "";
+        els.downloadsSearch.value = "";
+        setCategory("all");
+      });
+      wrap.appendChild(resetBtn);
+    } else if (kind === "history-search") {
+      title.textContent = "Geçmişte eşleşme bulunamadı";
+      sub.textContent = "Arama ifadesiyle eşleşen bir indirme kaydı yok.";
+      wrap.appendChild(title);
+      wrap.appendChild(sub);
+
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "btn btn-secondary btn-sm";
+      resetBtn.textContent = "Aramayı Temizle";
+      resetBtn.addEventListener("click", () => {
+        state.searchHistory = "";
+        els.historySearch.value = "";
+        renderHistory();
+      });
+      wrap.appendChild(resetBtn);
+    } else {
+      title.textContent = "İndirme geçmişi boş";
+      sub.textContent = "Tamamlanan tüm indirmeleriniz burada listelenir.";
+      wrap.appendChild(title);
+      wrap.appendChild(sub);
+    }
+
+    return wrap;
+  }
+
+  function makeActionBtn(iconId, label, className, onClick, iconOnly = false) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = className;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.appendChild(H.createIcon(iconId));
+    if (!iconOnly) {
+      const sp = document.createElement("span");
+      sp.textContent = label;
+      btn.appendChild(sp);
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+
+  function rebuildJobActions(row, job) {
+    const actions = row.actions;
+    actions.replaceChildren();
+    const id = job.id;
+
+    if (job.status === "downloading" || job.status === "queued") {
+      actions.appendChild(makeActionBtn("ic-pause", "Duraklat", "btn btn-secondary btn-sm", () => pauseJob(id)));
+      actions.appendChild(makeActionBtn("ic-stop", "İptal", "btn-icon btn-icon-danger", () => cancelJob(id), true));
+    } else if (job.status === "processing") {
+      actions.appendChild(makeActionBtn("ic-stop", "İptal", "btn btn-danger-ghost btn-sm", () => cancelJob(id)));
+    } else if (job.status === "paused") {
+      actions.appendChild(makeActionBtn("ic-play", "Devam", "btn btn-secondary btn-sm", () => resumeJob(id)));
+      actions.appendChild(makeActionBtn("ic-stop", "İptal", "btn-icon btn-icon-danger", () => cancelJob(id), true));
+    } else if (job.status === "scheduled") {
+      actions.appendChild(makeActionBtn("ic-play", "Şimdi başlat", "btn btn-secondary btn-sm", () => resumeJob(id)));
+      actions.appendChild(makeActionBtn("ic-stop", "İptal", "btn-icon btn-icon-danger", () => cancelJob(id), true));
+    } else {
+      if (job.status === "finished") {
+        actions.appendChild(makeActionBtn("ic-folder", "Klasörde Göster", "btn btn-secondary btn-sm", () => openInExplorer(id)));
+      }
+      if (job.status === "error" || job.status === "cancelled") {
+        actions.appendChild(makeActionBtn("ic-refresh", "Tekrar Dene", "btn btn-secondary btn-sm", () => retryJob(id)));
+      }
+      actions.appendChild(makeActionBtn("ic-trash", "Kaldır", "btn-icon", () => deleteJob(id), true));
+    }
+    row.lastActionStatus = job.status;
+  }
+
+  function createJobRow(job) {
+    const card = document.createElement("div");
+    card.className = "job-card row-enter";
+    card.setAttribute("role", "listitem");
+    card.setAttribute("tabindex", "0");
+    card.dataset.jobId = job.id;
+
+    const grid = document.createElement("div");
+    grid.className = "job-row-grid";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "job-select-cb";
+    cb.setAttribute("aria-label", `Seç: ${job.title || job.url}`);
+    cb.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleRowSelection(job.id, true, e.shiftKey);
+    });
+    grid.appendChild(cb);
+
+    const media = document.createElement("div");
+    media.className = "job-media";
+
+    const thumb = document.createElement("img");
+    thumb.className = "job-thumb hidden";
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumb.decoding = "async";
+    thumb.addEventListener("error", () => {
+      thumb.classList.add("hidden");
+      media.classList.remove("has-thumb");
+      catIconWrap.classList.remove("hidden");
+    });
+
+    const catIconWrap = document.createElement("span");
+    catIconWrap.className = "job-cat-icon";
+    media.appendChild(thumb);
+    media.appendChild(catIconWrap);
+    grid.appendChild(media);
+
+    const body = document.createElement("div");
+    body.className = "job-body";
+
+    const head = document.createElement("div");
+    head.className = "job-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "job-title-wrap";
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "job-title";
+    titleWrap.appendChild(titleEl);
+
+    const subEl = document.createElement("div");
+    subEl.className = "job-sub";
+    titleWrap.appendChild(subEl);
+
+    const badge = document.createElement("span");
+    badge.className = "status-badge";
+    const badgeIconWrap = document.createElement("span");
+    const badgeText = document.createElement("span");
+    badge.appendChild(badgeIconWrap);
+    badge.appendChild(badgeText);
+
+    head.appendChild(titleWrap);
+    head.appendChild(badge);
+    body.appendChild(head);
+
+    const track = document.createElement("div");
+    track.className = "progress-track";
+    const fill = document.createElement("div");
+    fill.className = "progress-fill";
+    track.appendChild(fill);
+    body.appendChild(track);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "job-meta-row";
+
+    const metrics = document.createElement("div");
+    metrics.className = "job-metrics";
+    const mPct = document.createElement("span");
+    mPct.className = "metric-pct";
+    const mSpeed = document.createElement("span");
+    mSpeed.className = "metric-speed accent hidden";
+    const mEta = document.createElement("span");
+    mEta.className = "metric-eta hidden";
+    const mSize = document.createElement("span");
+    mSize.className = "metric-size hidden";
+    const mConn = document.createElement("span");
+    mConn.className = "metric-conn hidden";
+    metrics.append(mPct, mSpeed, mEta, mSize, mConn);
+
+    const right = document.createElement("div");
+    right.className = "job-right";
+
+    const sparkWrap = document.createElement("div");
+    sparkWrap.className = "job-spark-wrap idle";
+    const spark = H.createSparklineSvg(74, 24, "sparkline-svg");
+    sparkWrap.appendChild(spark.svg);
+
+    const actions = document.createElement("div");
+    actions.className = "job-actions";
+
+    right.append(sparkWrap, actions);
+    metaRow.append(metrics, right);
+    body.appendChild(metaRow);
+
+    const errBox = document.createElement("div");
+    errBox.className = "job-error hidden";
+    body.appendChild(errBox);
+
+    grid.appendChild(body);
+    card.appendChild(grid);
+
+    card.addEventListener("animationend", (e) => {
+      if (e.animationName === "row-enter") card.classList.remove("row-enter");
+      if (e.animationName === "celebrate-pulse") card.classList.remove("row-celebrate");
+    });
+
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, input")) return;
+      toggleRowSelection(job.id, e.ctrlKey || e.metaKey, e.shiftKey);
+    });
+
+    card.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, a, input")) return;
+      const latest = state.jobs.find((j) => j.id === job.id);
+      if (latest && latest.status === "finished") {
+        openInExplorer(job.id);
+      }
+    });
+
+    return {
+      id: job.id,
+      card,
+      cb,
+      media,
+      thumb,
+      catIconWrap,
+      titleEl,
+      subEl,
+      badge,
+      badgeIconWrap,
+      badgeText,
+      fill,
+      mPct,
+      mSpeed,
+      mEta,
+      mSize,
+      mConn,
+      sparkWrap,
+      spark,
+      actions,
+      errBox,
+      lastCategory: null,
+      lastStatus: null,
+      lastActionStatus: null,
+      lastThumb: null,
+    };
+  }
+
+  function updateJobRow(row, job) {
+    const category = H.classifyJob(job);
+    const thumbUrl = job.kind !== "file" ? H.getRememberedThumbnail(job.id, job.url) : null;
+
+    if (row.lastCategory !== category) {
+      row.media.className = `job-media cat-${category}${row.media.classList.contains("has-thumb") ? " has-thumb" : ""}`;
+      const iconId = (H.CATEGORY_META[category] && H.CATEGORY_META[category].icon) || "ic-file";
+      row.catIconWrap.replaceChildren(H.createIcon(iconId));
+      row.lastCategory = category;
+    }
+
+    if (thumbUrl && row.lastThumb !== thumbUrl) {
+      row.thumb.src = thumbUrl;
+      row.thumb.classList.remove("hidden");
+      row.catIconWrap.classList.add("hidden");
+      row.media.classList.add("has-thumb");
+      row.lastThumb = thumbUrl;
+    } else if (!thumbUrl && row.lastThumb) {
+      row.thumb.removeAttribute("src");
+      row.thumb.classList.add("hidden");
+      row.catIconWrap.classList.remove("hidden");
+      row.media.classList.remove("has-thumb");
+      row.lastThumb = null;
+    }
+
+    const prefix =
+      job.playlist_index && job.playlist_count
+        ? `[${job.playlist_index}/${job.playlist_count}] `
+        : "";
+    const fullTitle = `${prefix}${job.title || job.url}`;
+    if (row.titleEl.textContent !== fullTitle) {
+      row.titleEl.textContent = fullTitle;
+      row.titleEl.title = fullTitle;
+      row.cb.setAttribute("aria-label", `Seç: ${fullTitle}`);
+    }
+
+    let subText;
+    if (job.kind === "file") {
+      const catLabel = (H.CATEGORY_META[category] && H.CATEGORY_META[category].label) || "Dosya";
+      subText = category === "other" ? "Dosya" : `Dosya • ${catLabel}`;
+    } else {
+      const fmtText =
+        job.mode === "audio"
+          ? `Ses • ${(job.audio_format || "mp3").toUpperCase()}`
+          : `${formatHeightLabel(job.height)} • ${(job.container || "mp4").toUpperCase()}`;
+      subText = job.playlist ? `${fmtText} • Oynatma Listesi` : fmtText;
+    }
+    if (row.subEl.textContent !== subText) {
+      row.subEl.textContent = subText;
+    }
+
+    if (row.lastStatus !== job.status) {
+      row.card.classList.remove(
+        "status-row-queued",
+        "status-row-downloading",
+        "status-row-processing",
+        "status-row-paused",
+        "status-row-scheduled",
+        "status-row-finished",
+        "status-row-error",
+        "status-row-cancelled"
+      );
+      row.card.classList.add(`status-row-${job.status}`);
+      row.card.title = job.status === "finished" ? "Klasörde açmak için çift tıklayın" : "";
+      row.badge.className = `status-badge status-${job.status}`;
+      row.badgeIconWrap.replaceChildren(H.createIcon(STATUS_ICONS[job.status] || "ic-file"));
+      row.badgeText.textContent = STATUS_LABELS[job.status] || job.status;
+      row.lastStatus = job.status;
+    }
+
+    const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
+    const isIndeterminate = job.status === "downloading" && pct === 0 && job.total_bytes == null;
+    let fillClass = "progress-fill";
+    if (job.status === "downloading" || job.status === "processing") {
+      fillClass += " active";
+      if (isIndeterminate) fillClass += " indeterminate";
+    } else if (job.status === "finished") {
+      fillClass += " finished";
+    } else if (job.status === "paused") {
+      fillClass += " paused";
+    } else if (job.status === "scheduled") {
+      fillClass += " scheduled";
+    } else if (job.status === "error") {
+      fillClass += " error";
+    } else if (job.status === "cancelled") {
+      fillClass += " cancelled";
+    }
+    if (row.fill.className !== fillClass) {
+      row.fill.className = fillClass;
+    }
+    const targetWidth = isIndeterminate ? "100%" : `${job.status === "finished" ? 100 : pct}%`;
+    if (row.fill.style.width !== targetWidth) {
+      row.fill.style.width = targetWidth;
+    }
+
+    const pctText = isIndeterminate
+      ? "İndiriliyor..."
+      : `${(job.status === "finished" ? 100 : pct).toFixed(1)}%`;
+    if (row.mPct.textContent !== pctText) row.mPct.textContent = pctText;
+
+    if (job.status === "downloading" && job.speed) {
+      row.mSpeed.textContent = formatSpeed(job.speed);
+      row.mSpeed.classList.remove("hidden");
+    } else {
+      row.mSpeed.classList.add("hidden");
+    }
+
+    if (job.status === "downloading" && typeof job.eta === "number") {
+      row.mEta.textContent = `Kalan: ${formatDuration(job.eta)}`;
+      row.mEta.classList.remove("hidden");
+    } else {
+      row.mEta.classList.add("hidden");
+    }
+
+    if (job.total_bytes || job.downloaded_bytes) {
+      row.mSize.textContent =
+        job.total_bytes && job.status !== "finished"
+          ? formatSizePair(job.downloaded_bytes || 0, job.total_bytes)
+          : formatBytes(job.total_bytes || job.downloaded_bytes);
+      row.mSize.classList.remove("hidden");
+    } else {
+      row.mSize.classList.add("hidden");
+    }
+
+    if (job.kind === "file" && job.status === "downloading" && job.connections > 0) {
+      row.mConn.textContent = `${job.connections} bağlantı`;
+      row.mConn.classList.remove("hidden");
+    } else {
+      row.mConn.classList.add("hidden");
+    }
+
+    const samples = state.jobSpeedHistory.get(job.id);
+    const showSpark = job.status === "downloading" && samples && samples.length > 0;
+    row.sparkWrap.classList.toggle("idle", !showSpark);
+    if (showSpark) {
+      H.updateSparkline(row.spark, samples, SPARK_SAMPLES);
+    }
+
+    if (job.status === "error" && job.error) {
+      row.errBox.textContent = job.error;
+      row.errBox.classList.remove("hidden");
+    } else {
+      row.errBox.classList.add("hidden");
+    }
+
+    if (row.lastActionStatus !== job.status) {
+      rebuildJobActions(row, job);
+    }
+
+    const isSelected = state.selectedJobIds.has(job.id);
+    row.card.classList.toggle("selected", isSelected);
+    row.cb.checked = isSelected;
+  }
+
+  function updateBulkBar() {
+    const selectedJobs = state.jobs.filter((j) => state.selectedJobIds.has(j.id));
+    const count = selectedJobs.length;
+    els.jobsList.classList.toggle("has-selection", count > 0);
+    els.bulkBar.classList.toggle("hidden", count === 0);
+    if (count === 0) return;
+
+    els.bulkCount.textContent = `${count} seçili`;
+    els.bulkPauseBtn.disabled = !selectedJobs.some(
+      (j) => j.status === "downloading" || j.status === "queued"
+    );
+    els.bulkResumeBtn.disabled = !selectedJobs.some(
+      (j) => j.status === "paused" || j.status === "scheduled"
+    );
+    els.bulkCancelBtn.disabled = !selectedJobs.some(
+      (j) =>
+        j.status === "downloading" ||
+        j.status === "queued" ||
+        j.status === "processing" ||
+        j.status === "paused" ||
+        j.status === "scheduled"
+    );
+    els.bulkRemoveBtn.disabled = !selectedJobs.some(
+      (j) => j.status === "finished" || j.status === "error" || j.status === "cancelled"
+    );
+  }
+
+  function syncSelectionVisuals() {
+    for (const [id, row] of jobRows.entries()) {
+      const sel = state.selectedJobIds.has(id);
+      row.card.classList.toggle("selected", sel);
+      row.cb.checked = sel;
+    }
+    updateBulkBar();
+  }
+
+  function toggleRowSelection(jobId, multi, range) {
+    if (range && state.lastSelectedId && state.visibleJobIds.includes(state.lastSelectedId)) {
+      const start = state.visibleJobIds.indexOf(state.lastSelectedId);
+      const end = state.visibleJobIds.indexOf(jobId);
+      if (start >= 0 && end >= 0) {
+        const [lo, hi] = start < end ? [start, end] : [end, start];
+        if (!multi) state.selectedJobIds.clear();
+        for (let i = lo; i <= hi; i++) {
+          state.selectedJobIds.add(state.visibleJobIds[i]);
+        }
+      }
+    } else if (multi) {
+      if (state.selectedJobIds.has(jobId)) {
+        state.selectedJobIds.delete(jobId);
+      } else {
+        state.selectedJobIds.add(jobId);
+      }
+      state.lastSelectedId = jobId;
+    } else {
+      const alreadyOnly = state.selectedJobIds.size === 1 && state.selectedJobIds.has(jobId);
+      state.selectedJobIds.clear();
+      if (!alreadyOnly) {
+        state.selectedJobIds.add(jobId);
+        state.lastSelectedId = jobId;
+      } else {
+        state.lastSelectedId = null;
+      }
+    }
+    syncSelectionVisuals();
+  }
+
+  function clearSelection() {
+    state.selectedJobIds.clear();
+    state.lastSelectedId = null;
+    syncSelectionVisuals();
+  }
+
+  function renderJobs(newlyFinishedIds = null) {
+    const visible = getFilteredSortedJobs();
+    state.visibleJobIds = visible.map((j) => j.id);
+    const visibleSet = new Set(state.visibleJobIds);
+    const allJobIdSet = new Set(state.jobs.map((j) => j.id));
+
+    // Prune stale selections and speed history for deleted jobs
+    for (const selId of Array.from(state.selectedJobIds)) {
+      if (!allJobIdSet.has(selId)) state.selectedJobIds.delete(selId);
+    }
+    for (const histId of Array.from(state.jobSpeedHistory.keys())) {
+      if (!allJobIdSet.has(histId)) state.jobSpeedHistory.delete(histId);
+    }
+
+    // Remove rows that are no longer visible
+    for (const [id, row] of Array.from(jobRows.entries())) {
+      if (!visibleSet.has(id)) {
+        jobRows.delete(id);
+        if (!allJobIdSet.has(id)) {
+          row.card.classList.add("row-leave");
+          setTimeout(() => row.card.remove(), 190);
+        } else {
+          row.card.remove();
+        }
+      }
+    }
+
+    const existingEmpty = els.jobsList.querySelector(".empty-state");
+    if (visible.length === 0) {
+      const emptyKind = state.jobs.length === 0 ? "downloads" : "search";
+      if (!existingEmpty || existingEmpty.dataset.emptyKind !== emptyKind) {
+        if (existingEmpty) existingEmpty.remove();
+        els.jobsList.appendChild(createEmptyState(emptyKind));
+      }
+      updateBulkBar();
       return;
     }
 
-    for (const job of jobs) {
-      const card = document.createElement("div");
-      card.className = "job-card";
+    if (existingEmpty) existingEmpty.remove();
 
-      const top = document.createElement("div");
-      top.className = "job-top";
+    // Update or create rows in sorted order without detaching unchanged positions
+    let cursor = els.jobsList.firstElementChild;
+    for (const job of visible) {
+      while (cursor && cursor.classList.contains("row-leave")) {
+        cursor = cursor.nextElementSibling;
+      }
 
-      const titleWrap = document.createElement("div");
-      titleWrap.className = "job-title-wrap";
+      let row = jobRows.get(job.id);
+      if (!row) {
+        row = createJobRow(job);
+        jobRows.set(job.id, row);
+      }
+      updateJobRow(row, job);
 
-      const title = document.createElement("div");
-      title.className = "job-title";
-      const prefix =
-        job.playlist_index && job.playlist_count
-          ? `[${job.playlist_index}/${job.playlist_count}] `
-          : "";
-      title.textContent = `${prefix}${job.title || job.url}`;
-      titleWrap.appendChild(title);
+      if (newlyFinishedIds && newlyFinishedIds.has(job.id)) {
+        row.card.classList.remove("row-celebrate");
+        void row.card.offsetWidth;
+        row.card.classList.add("row-celebrate");
+      }
 
-      const sub = document.createElement("div");
-      sub.className = "job-sub";
-      if (job.kind === "file") {
-        sub.textContent = "Dosya";
+      if (row.card !== cursor) {
+        els.jobsList.insertBefore(row.card, cursor);
       } else {
-        const fmtText =
-          job.mode === "audio"
-            ? `Ses • ${(job.audio_format || "mp3").toUpperCase()}`
-            : `${formatHeightLabel(job.height)} • ${(job.container || "mp4").toUpperCase()}`;
-        sub.textContent = job.playlist ? `${fmtText} • Oynatma Listesi` : fmtText;
+        cursor = cursor.nextElementSibling;
       }
-      titleWrap.appendChild(sub);
-
-      const badge = document.createElement("span");
-      badge.className = `status-badge status-${job.status}`;
-      badge.textContent = STATUS_LABELS[job.status] || job.status;
-
-      top.appendChild(titleWrap);
-      top.appendChild(badge);
-      card.appendChild(top);
-
-      const track = document.createElement("div");
-      track.className = "progress-track";
-      const fill = document.createElement("div");
-      const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
-      const isIndeterminate =
-        job.status === "downloading" && pct === 0 && job.total_bytes == null;
-      let fillClass = "progress-fill";
-      if (job.status === "downloading" || job.status === "processing") {
-        fillClass += " animated";
-        if (isIndeterminate) {
-          fillClass += " indeterminate";
-        }
-      } else if (job.status === "paused") {
-        fillClass += " paused";
-      } else if (job.status === "scheduled") {
-        fillClass += " scheduled";
-      } else if (job.status === "error") {
-        fillClass += " error";
-      } else if (job.status === "cancelled") {
-        fillClass += " cancelled";
-      }
-      fill.className = fillClass;
-      if (!isIndeterminate) {
-        fill.style.width = `${job.status === "finished" ? 100 : pct}%`;
-      }
-      track.appendChild(fill);
-      card.appendChild(track);
-
-      const metrics = document.createElement("div");
-      metrics.className = "job-metrics";
-
-      const mPct = document.createElement("span");
-      mPct.textContent = isIndeterminate
-        ? "İndiriliyor..."
-        : `${(job.status === "finished" ? 100 : pct).toFixed(1)}%`;
-      metrics.appendChild(mPct);
-
-      if (job.status === "downloading" && job.speed) {
-        const mSpeed = document.createElement("span");
-        mSpeed.className = "accent";
-        mSpeed.textContent = formatSpeed(job.speed);
-        metrics.appendChild(mSpeed);
-      }
-
-      if (job.kind === "file" && job.status === "downloading" && job.connections > 0) {
-        const mConn = document.createElement("span");
-        mConn.textContent = `${job.connections} bağlantı`;
-        metrics.appendChild(mConn);
-      }
-
-      if (job.status === "downloading" && typeof job.eta === "number") {
-        const mEta = document.createElement("span");
-        mEta.textContent = `Kalan: ${formatDuration(job.eta)}`;
-        metrics.appendChild(mEta);
-      }
-
-      if (job.total_bytes || job.downloaded_bytes) {
-        const mSize = document.createElement("span");
-        if (job.total_bytes && job.status !== "finished") {
-          mSize.textContent = `${formatBytes(job.downloaded_bytes || 0)} / ${formatBytes(job.total_bytes)}`;
-        } else {
-          mSize.textContent = formatBytes(job.total_bytes || job.downloaded_bytes);
-        }
-        metrics.appendChild(mSize);
-      }
-
-      card.appendChild(metrics);
-
-      if (job.status === "error" && job.error) {
-        const errBox = document.createElement("div");
-        errBox.className = "job-error";
-        errBox.textContent = job.error;
-        card.appendChild(errBox);
-      }
-
-      const actions = document.createElement("div");
-      actions.className = "job-actions";
-
-      if (job.status === "downloading" || job.status === "queued") {
-        const pauseBtn = document.createElement("button");
-        pauseBtn.type = "button";
-        pauseBtn.className = "btn btn-secondary btn-sm";
-        pauseBtn.textContent = "Duraklat";
-        pauseBtn.addEventListener("click", () => pauseJob(job.id));
-        actions.appendChild(pauseBtn);
-
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn btn-danger-ghost btn-sm";
-        cancelBtn.textContent = "İptal";
-        cancelBtn.addEventListener("click", () => cancelJob(job.id));
-        actions.appendChild(cancelBtn);
-      } else if (job.status === "processing") {
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn btn-danger-ghost btn-sm";
-        cancelBtn.textContent = "İptal";
-        cancelBtn.addEventListener("click", () => cancelJob(job.id));
-        actions.appendChild(cancelBtn);
-      } else if (job.status === "paused") {
-        const resumeBtn = document.createElement("button");
-        resumeBtn.type = "button";
-        resumeBtn.className = "btn btn-secondary btn-sm";
-        resumeBtn.textContent = "Devam";
-        resumeBtn.addEventListener("click", () => resumeJob(job.id));
-        actions.appendChild(resumeBtn);
-
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn btn-danger-ghost btn-sm";
-        cancelBtn.textContent = "İptal";
-        cancelBtn.addEventListener("click", () => cancelJob(job.id));
-        actions.appendChild(cancelBtn);
-      } else if (job.status === "scheduled") {
-        const startNowBtn = document.createElement("button");
-        startNowBtn.type = "button";
-        startNowBtn.className = "btn btn-secondary btn-sm";
-        startNowBtn.textContent = "Şimdi başlat";
-        startNowBtn.addEventListener("click", () => resumeJob(job.id));
-        actions.appendChild(startNowBtn);
-
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn btn-danger-ghost btn-sm";
-        cancelBtn.textContent = "İptal";
-        cancelBtn.addEventListener("click", () => cancelJob(job.id));
-        actions.appendChild(cancelBtn);
-      } else {
-        if (job.status === "finished") {
-          const openBtn = document.createElement("button");
-          openBtn.type = "button";
-          openBtn.className = "btn btn-secondary btn-sm";
-          openBtn.textContent = "Klasörde Göster";
-          openBtn.addEventListener("click", () => openInExplorer(job.id));
-          actions.appendChild(openBtn);
-        }
-
-        if (job.status === "error" || job.status === "cancelled") {
-          const retryBtn = document.createElement("button");
-          retryBtn.type = "button";
-          retryBtn.className = "btn btn-secondary btn-sm";
-          retryBtn.textContent = "Tekrar Dene";
-          retryBtn.addEventListener("click", () => retryJob(job.id));
-          actions.appendChild(retryBtn);
-        }
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-ghost btn-sm";
-        delBtn.textContent = "Kaldır";
-        delBtn.addEventListener("click", () => deleteJob(job.id));
-        actions.appendChild(delBtn);
-      }
-
-      card.appendChild(actions);
-      els.jobsList.appendChild(card);
     }
+
+    updateBulkBar();
   }
 
   async function pollJobs() {
@@ -612,17 +1408,28 @@
     state.polling = true;
     try {
       const jobs = await apiRequest("/api/jobs");
-      let anyNewlyFinished = false;
+      const newlyFinishedIds = new Set();
+      let lastFinishedTitle = "";
 
       for (const job of jobs) {
+        if (job.status === "downloading") {
+          let hist = state.jobSpeedHistory.get(job.id);
+          if (!hist) {
+            hist = [];
+            state.jobSpeedHistory.set(job.id, hist);
+          }
+          const sp = typeof job.speed === "number" && isFinite(job.speed) && job.speed > 0 ? job.speed : 0;
+          hist.push(sp);
+          if (hist.length > SPARK_SAMPLES) hist.shift();
+        }
+
         const prev = state.prevStatuses.get(job.id);
         if (prev && prev !== "finished" && job.status === "finished") {
-          anyNewlyFinished = true;
+          newlyFinishedIds.add(job.id);
+          lastFinishedTitle = job.title || job.url;
           if ("Notification" in window && Notification.permission === "granted") {
             try {
-              new Notification("İndirme Tamamlandı", {
-                body: job.title || job.url,
-              });
+              new Notification("İndirme Tamamlandı", { body: lastFinishedTitle });
             } catch (_) {}
           }
         }
@@ -631,10 +1438,17 @@
 
       state.jobs = jobs;
       updateStats(jobs);
-      renderJobs(jobs);
+      renderJobs(newlyFinishedIds.size > 0 ? newlyFinishedIds : null);
 
-      if (anyNewlyFinished && state.activeTab === "history") {
-        loadHistory();
+      if (newlyFinishedIds.size > 0) {
+        H.playCompletionChime();
+        const msg =
+          newlyFinishedIds.size === 1
+            ? `Tamamlandı: ${lastFinishedTitle}`
+            : `${newlyFinishedIds.size} indirme tamamlandı.`;
+        showToast(msg, "success");
+        announce(msg);
+        if (state.activeTab === "history") loadHistory();
       }
     } catch (_) {
       // ignore transient poll errors
@@ -648,7 +1462,7 @@
       await apiRequest(`/api/jobs/${encodeURIComponent(id)}/pause`, { method: "POST" });
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Duraklatılamadı.", true);
+      showToast(err.message || "Duraklatılamadı.", "error");
     }
   }
 
@@ -657,66 +1471,67 @@
       await apiRequest(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Devam ettirilemedi.", true);
+      showToast(err.message || "Devam ettirilemedi.", "error");
     }
   }
 
   async function pauseAllJobs() {
     try {
       await apiRequest("/api/jobs/pause-all", { method: "POST" });
-      showToast("Tüm aktif indirmeler duraklatıldı.");
+      showToast("Tüm aktif indirmeler duraklatıldı.", "info");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Duraklatılamadı.", true);
+      showToast(err.message || "Duraklatılamadı.", "error");
     }
   }
 
   async function resumeAllJobs() {
     try {
       await apiRequest("/api/jobs/resume-all", { method: "POST" });
-      showToast("Duraklatılan indirmeler devam ettirildi.");
+      showToast("Duraklatılan indirmeler devam ettirildi.", "success");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Devam ettirilemedi.", true);
+      showToast(err.message || "Devam ettirilemedi.", "error");
     }
   }
 
   async function startScheduledJobs() {
     try {
       await apiRequest("/api/jobs/start-scheduled", { method: "POST" });
-      showToast("Zamanlanan indirmeler başlatıldı.");
+      showToast("Zamanlanan indirmeler başlatıldı.", "info");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Zamanlananlar başlatılamadı.", true);
+      showToast(err.message || "Zamanlananlar başlatılamadı.", "error");
     }
   }
 
   async function cancelJob(id) {
     try {
       await apiRequest(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-      showToast("İndirme iptal ediliyor.");
+      showToast("İndirme iptal ediliyor.", "warning");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "İptal edilemedi.", true);
+      showToast(err.message || "İptal edilemedi.", "error");
     }
   }
 
   async function retryJob(id) {
     try {
       await apiRequest(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" });
-      showToast("İndirme yeniden kuyruğa eklendi.");
+      showToast("İndirme yeniden kuyruğa eklendi.", "success");
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Yeniden denenemedi.", true);
+      showToast(err.message || "Yeniden denenemedi.", "error");
     }
   }
 
   async function deleteJob(id) {
     try {
       await apiRequest(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+      state.selectedJobIds.delete(id);
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Kaldırılamadı.", true);
+      showToast(err.message || "Kaldırılamadı.", "error");
     }
   }
 
@@ -725,7 +1540,7 @@
       await apiRequest("/api/jobs/clear", { method: "POST" });
       pollJobs();
     } catch (err) {
-      showToast(err.message || "Temizlenemedi.", true);
+      showToast(err.message || "Temizlenemedi.", "error");
     }
   }
 
@@ -733,35 +1548,100 @@
     try {
       await apiRequest("/api/open", { method: "POST", body: { id } });
     } catch (err) {
-      showToast(err.message || "Dosya açılamadı.", true);
+      showToast(err.message || "Dosya açılamadı.", "error");
     }
+  }
+
+  async function runBulkAction(action) {
+    const selected = state.jobs.filter((j) => state.selectedJobIds.has(j.id));
+    if (!selected.length) return;
+
+    let targets = [];
+    if (action === "pause") {
+      targets = selected.filter((j) => j.status === "downloading" || j.status === "queued");
+    } else if (action === "resume") {
+      targets = selected.filter((j) => j.status === "paused" || j.status === "scheduled");
+    } else if (action === "cancel") {
+      targets = selected.filter(
+        (j) =>
+          j.status === "downloading" ||
+          j.status === "queued" ||
+          j.status === "processing" ||
+          j.status === "paused" ||
+          j.status === "scheduled"
+      );
+    } else if (action === "remove") {
+      targets = selected.filter(
+        (j) => j.status === "finished" || j.status === "error" || j.status === "cancelled"
+      );
+    }
+
+    if (!targets.length) return;
+
+    const reqs = targets.map((j) => {
+      const enc = encodeURIComponent(j.id);
+      if (action === "remove") {
+        return apiRequest(`/api/jobs/${enc}`, { method: "DELETE" }).catch(() => null);
+      }
+      return apiRequest(`/api/jobs/${enc}/${action}`, { method: "POST" }).catch(() => null);
+    });
+
+    await Promise.all(reqs);
+    if (action === "remove") {
+      for (const t of targets) state.selectedJobIds.delete(t.id);
+    }
+    const labels = {
+      pause: "duraklatıldı",
+      resume: "devam ettirildi",
+      cancel: "iptal edildi",
+      remove: "kaldırıldı",
+    };
+    showToast(`${targets.length} indirme ${labels[action]}.`, "info");
+    pollJobs();
   }
 
   async function loadHistory() {
     try {
       const items = await apiRequest("/api/history");
-      renderHistory(items);
+      state.historyItems = Array.isArray(items) ? items : [];
+      els.tabHistoryCount.textContent = String(state.historyItems.length);
+      els.tabHistoryCount.classList.toggle("hidden", state.historyItems.length === 0);
+      renderHistory();
     } catch (err) {
-      showToast(err.message || "Geçmiş yüklenemedi.", true);
+      showToast(err.message || "Geçmiş yüklenemedi.", "error");
     }
   }
 
-  function renderHistory(items) {
+  function renderHistory() {
     els.historyList.replaceChildren();
+    const q = state.searchHistory.trim().toLowerCase();
+    const items = state.historyItems.filter((item) => {
+      if (!q) return true;
+      const hay = `${item.title || ""} ${item.url || ""} ${item.path || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
     if (!items.length) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = "İndirme geçmişi boş.";
-      els.historyList.appendChild(empty);
+      els.historyList.appendChild(
+        createEmptyState(state.historyItems.length === 0 ? "history" : "history-search")
+      );
       return;
     }
 
     for (const item of items) {
       const card = document.createElement("div");
       card.className = "history-card";
+      card.setAttribute("role", "listitem");
 
-      const top = document.createElement("div");
-      top.className = "history-top";
+      const inner = document.createElement("div");
+      inner.className = "history-row-inner";
+
+      const category = H.classifyJob(item);
+      const media = document.createElement("div");
+      media.className = `job-media cat-${category}`;
+      const iconId = (H.CATEGORY_META[category] && H.CATEGORY_META[category].icon) || "ic-file";
+      media.appendChild(H.createIcon(iconId));
+      inner.appendChild(media);
 
       const titleWrap = document.createElement("div");
       titleWrap.className = "job-title-wrap";
@@ -769,6 +1649,7 @@
       const title = document.createElement("div");
       title.className = "job-title";
       title.textContent = item.title || item.url;
+      title.title = item.title || item.url;
       titleWrap.appendChild(title);
 
       const sub = document.createElement("div");
@@ -787,22 +1668,31 @@
       sub.textContent = parts.join(" • ");
       titleWrap.appendChild(sub);
 
-      top.appendChild(titleWrap);
-      card.appendChild(top);
+      inner.appendChild(titleWrap);
 
       const actions = document.createElement("div");
       actions.className = "history-actions";
 
       if (item.id && item.path) {
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "btn btn-secondary btn-sm";
-        openBtn.textContent = "Klasörde Göster";
-        openBtn.addEventListener("click", () => openInExplorer(item.id));
-        actions.appendChild(openBtn);
+        actions.appendChild(
+          makeActionBtn("ic-folder", "Klasörde Göster", "btn btn-secondary btn-sm", () =>
+            openInExplorer(item.id)
+          )
+        );
       }
 
-      card.appendChild(actions);
+      if (isSafeHttpUrl(item.url)) {
+        actions.appendChild(
+          makeActionBtn("ic-refresh", "Tekrar Analiz Et", "btn-icon", () => {
+            els.urlInput.value = item.url;
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            handleAnalyze();
+          }, true)
+        );
+      }
+
+      inner.appendChild(actions);
+      card.appendChild(inner);
       els.historyList.appendChild(card);
     }
   }
@@ -810,14 +1700,15 @@
   async function clearHistory() {
     try {
       await apiRequest("/api/history", { method: "DELETE" });
-      showToast("Geçmiş temizlendi.");
+      showToast("Geçmiş temizlendi.", "info");
       loadHistory();
     } catch (err) {
-      showToast(err.message || "Geçmiş temizlenemedi.", true);
+      showToast(err.message || "Geçmiş temizlenemedi.", "error");
     }
   }
 
   async function loadSettings() {
+    els.settingSoundEffects.checked = H.getSoundEnabled();
     try {
       const cfg = await apiRequest("/api/settings");
       els.settingDir.value = cfg.download_dir || "";
@@ -836,7 +1727,7 @@
       els.settingExtensionDir.value = cfg.extension_dir || "";
       updateShutdownBanner(Boolean(cfg.shutdown_pending));
     } catch (err) {
-      showToast(err.message || "Ayarlar yüklenemedi.", true);
+      showToast(err.message || "Ayarlar yüklenemedi.", "error");
     }
   }
 
@@ -853,9 +1744,9 @@
     try {
       await apiRequest("/api/abort-shutdown", { method: "POST" });
       updateShutdownBanner(false);
-      showToast("Bilgisayar kapatma iptal edildi.");
+      showToast("Bilgisayar kapatma iptal edildi.", "success");
     } catch (err) {
-      showToast(err.message || "Kapatma iptal edilemedi.", true);
+      showToast(err.message || "Kapatma iptal edilemedi.", "error");
     }
   }
 
@@ -871,20 +1762,22 @@
     const clipboard_watch = Boolean(els.settingClipboardWatch.checked);
     const start_with_windows = Boolean(els.settingStartWithWindows.checked);
 
+    H.setSoundEnabled(Boolean(els.settingSoundEffects.checked));
+
     if (!download_dir) {
-      showToast("İndirme klasörü boş olamaz.", true);
+      showToast("İndirme klasörü boş olamaz.", "error");
       return;
     }
     if (!Number.isInteger(max_concurrent) || max_concurrent < 1 || max_concurrent > 5) {
-      showToast("Eşzamanlı indirme sayısı 1 ile 5 arasında olmalıdır.", true);
+      showToast("Eşzamanlı indirme sayısı 1 ile 5 arasında olmalıdır.", "error");
       return;
     }
     if (!Number.isInteger(speed_limit_kbps) || speed_limit_kbps < 0 || speed_limit_kbps > 1000000) {
-      showToast("Hız sınırı 0 ile 1000000 KB/s arasında olmalıdır.", true);
+      showToast("Hız sınırı 0 ile 1000000 KB/s arasında olmalıdır.", "error");
       return;
     }
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule_time)) {
-      showToast("Geçerli bir zamanlayıcı saati girin (SS:DD).", true);
+      showToast("Geçerli bir zamanlayıcı saati girin (SS:DD).", "error");
       return;
     }
 
@@ -904,18 +1797,16 @@
           start_with_windows,
         },
       });
-      showToast("Ayarlar kaydedildi.");
+      showToast("Ayarlar kaydedildi.", "success");
     } catch (err) {
-      showToast(err.message || "Ayarlar kaydedilemedi.", true);
+      showToast(err.message || "Ayarlar kaydedilemedi.", "error");
     }
   }
 
   function resolveBrowserUrl(raw) {
     const text = (raw || "").trim();
     if (!text) return "";
-    if (/^https?:\/\//i.test(text)) {
-      return text;
-    }
+    if (/^https?:\/\//i.test(text)) return text;
     if (
       !/\s/.test(text) &&
       /^([a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:\d+)?([/?#].*)?$/i.test(text)
@@ -928,7 +1819,7 @@
   async function openInAppBrowser(rawInput) {
     const url = resolveBrowserUrl(rawInput);
     if (!url) {
-      showToast("Lütfen bir adres veya arama kelimesi girin.", true);
+      showToast("Lütfen bir adres veya arama kelimesi girin.", "error");
       return;
     }
     try {
@@ -937,7 +1828,7 @@
         body: { url },
       });
     } catch (err) {
-      showToast(err.message || "Tarayıcı açılamadı.", true);
+      showToast(err.message || "Tarayıcı açılamadı.", "error");
     }
   }
 
@@ -950,10 +1841,14 @@
     const card = document.createElement("div");
     card.className = "offer-toast";
     card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", "Panoda bağlantı bulundu");
 
     const title = document.createElement("div");
     title.className = "offer-title";
-    title.textContent = "Panoda indirilebilir bağlantı bulundu";
+    title.appendChild(H.createIcon("ic-link"));
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = "Panoda indirilebilir bağlantı bulundu";
+    title.appendChild(titleSpan);
 
     const urlEl = document.createElement("div");
     urlEl.className = "offer-url";
@@ -963,28 +1858,16 @@
     const actions = document.createElement("div");
     actions.className = "offer-actions";
 
-    const dismissBtn = document.createElement("button");
-    dismissBtn.type = "button";
-    dismissBtn.className = "btn btn-ghost btn-sm";
-    dismissBtn.textContent = "Yoksay";
-    dismissBtn.addEventListener("click", () => card.remove());
-
-    const dlBtn = document.createElement("button");
-    dlBtn.type = "button";
-    dlBtn.className = "btn btn-primary btn-sm";
-    dlBtn.textContent = "İndir";
-    dlBtn.addEventListener("click", () => {
+    const dismissBtn = makeActionBtn("ic-x", "Yoksay", "btn btn-ghost btn-sm", () => card.remove());
+    const dlBtn = makeActionBtn("ic-download", "İndir", "btn btn-primary btn-sm", () => {
       card.remove();
       els.urlInput.value = offer.url;
       window.scrollTo({ top: 0, behavior: "smooth" });
       handleAnalyze();
     });
 
-    actions.appendChild(dismissBtn);
-    actions.appendChild(dlBtn);
-    card.appendChild(title);
-    card.appendChild(urlEl);
-    card.appendChild(actions);
+    actions.append(dismissBtn, dlBtn);
+    card.append(title, urlEl, actions);
     els.offerContainer.appendChild(card);
   }
 
@@ -994,9 +1877,7 @@
     try {
       const offers = await apiRequest("/api/offers");
       if (Array.isArray(offers)) {
-        for (const offer of offers) {
-          showOfferToast(offer);
-        }
+        for (const offer of offers) showOfferToast(offer);
       }
     } catch (_) {
       // ignore transient poll errors
@@ -1009,7 +1890,7 @@
     try {
       await apiRequest("/api/open-folder", { method: "POST" });
     } catch (err) {
-      showToast(err.message || "Klasör açılamadı.", true);
+      showToast(err.message || "Klasör açılamadı.", "error");
     }
   }
 
@@ -1017,8 +1898,23 @@
     try {
       await apiRequest("/api/open-extension-folder", { method: "POST" });
     } catch (err) {
-      showToast(err.message || "Eklenti klasörü açılamadı.", true);
+      showToast(err.message || "Eklenti klasörü açılamadı.", "error");
     }
+  }
+
+  async function handleQuitApp() {
+    if (!confirm("VDM kapatılsın mı? Devam eden indirmeler durur.")) return;
+    await fetch("/api/shutdown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    }).catch(() => {});
+
+    const screen = document.createElement("div");
+    screen.className = "shutdown-screen";
+    const msg = document.createElement("p");
+    msg.textContent = "VDM kapatıldı. Bu pencereyi kapatabilirsiniz.";
+    screen.appendChild(msg);
+    document.body.replaceChildren(screen);
   }
 
   function switchTab(tab) {
@@ -1037,6 +1933,7 @@
     if (tab === "settings") loadSettings();
   }
 
+  // External integration hooks called by desktop.py
   window.vdmExternalAnalyze = (url, referer) => {
     if (typeof url !== "string" || !url.trim()) return;
     const trimmed = url.trim();
@@ -1056,7 +1953,162 @@
     window.vdmExternalAnalyze(url, null);
   };
 
-  // Event bindings
+  // Global Ctrl+V paste-to-analyze when focus is outside editable inputs
+  document.addEventListener("paste", (e) => {
+    if (isEditableTarget(document.activeElement)) return;
+    const text = e.clipboardData ? e.clipboardData.getData("text") : "";
+    const url = H.extractUrlFromText(text);
+    if (!url) return;
+    e.preventDefault();
+    els.urlInput.value = url;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    handleAnalyze();
+  });
+
+  // Global Drag & Drop of links/text onto the window
+  function hasDropText(dt) {
+    if (!dt || !dt.types) return false;
+    const types = Array.from(dt.types);
+    return types.includes("text/uri-list") || types.includes("text/plain");
+  }
+
+  window.addEventListener("dragenter", (e) => {
+    if (!hasDropText(e.dataTransfer)) return;
+    e.preventDefault();
+    state.dragDepth++;
+    els.dropOverlay.classList.remove("hidden");
+  });
+
+  window.addEventListener("dragover", (e) => {
+    if (!hasDropText(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+
+  window.addEventListener("dragleave", (e) => {
+    if (state.dragDepth <= 0) return;
+    e.preventDefault();
+    state.dragDepth = Math.max(0, state.dragDepth - 1);
+    if (state.dragDepth === 0) {
+      els.dropOverlay.classList.add("hidden");
+    }
+  });
+
+  window.addEventListener("drop", (e) => {
+    state.dragDepth = 0;
+    els.dropOverlay.classList.add("hidden");
+    if (!hasDropText(e.dataTransfer)) return;
+    e.preventDefault();
+    const raw =
+      e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain") || "";
+    const url = H.extractUrlFromText(raw);
+    if (!url) {
+      showToast("Bırakılan metinde geçerli bir http/https bağlantısı bulunamadı.", "error");
+      return;
+    }
+    els.urlInput.value = url;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    handleAnalyze();
+  });
+
+  // Global Keyboard Shortcuts
+  document.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && key === "l") {
+      e.preventDefault();
+      els.urlInput.focus();
+      els.urlInput.select();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    if (mod && key === "f") {
+      e.preventDefault();
+      if (state.activeTab === "history") {
+        els.historySearch.focus();
+        els.historySearch.select();
+      } else {
+        switchTab("downloads");
+        els.downloadsSearch.focus();
+        els.downloadsSearch.select();
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      if (!els.previewCard.classList.contains("hidden")) {
+        els.previewCard.classList.add("hidden");
+      } else if (state.selectedJobIds.size > 0) {
+        clearSelection();
+      }
+      return;
+    }
+
+    if (isEditableTarget(document.activeElement)) return;
+
+    const focusedCard = document.activeElement && document.activeElement.closest
+      ? document.activeElement.closest(".job-card[data-job-id]")
+      : null;
+
+    if (e.key === "Enter" && focusedCard && document.activeElement === focusedCard) {
+      const focusedJob = state.jobs.find((j) => j.id === focusedCard.dataset.jobId);
+      if (focusedJob && focusedJob.status === "finished") {
+        e.preventDefault();
+        openInExplorer(focusedJob.id);
+      }
+      return;
+    }
+
+    if (e.key === " " && state.activeTab === "downloads") {
+      if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+      if (state.selectedJobIds.size > 0) {
+        e.preventDefault();
+        const selected = state.jobs.filter((j) => state.selectedJobIds.has(j.id));
+        const canPause = selected.some((j) => j.status === "downloading" || j.status === "queued");
+        if (canPause) {
+          runBulkAction("pause");
+        } else if (selected.some((j) => j.status === "paused" || j.status === "scheduled")) {
+          runBulkAction("resume");
+        }
+        return;
+      }
+      if (focusedCard) {
+        const focusedJob = state.jobs.find((j) => j.id === focusedCard.dataset.jobId);
+        if (focusedJob) {
+          e.preventDefault();
+          if (focusedJob.status === "downloading" || focusedJob.status === "queued") {
+            pauseJob(focusedJob.id);
+          } else if (focusedJob.status === "paused" || focusedJob.status === "scheduled") {
+            resumeJob(focusedJob.id);
+          }
+        }
+        return;
+      }
+    }
+
+    if (e.key === "Delete" && state.activeTab === "downloads") {
+      if (state.selectedJobIds.size > 0) {
+        e.preventDefault();
+        runBulkAction("remove");
+      } else if (focusedCard) {
+        const focusedJob = state.jobs.find((j) => j.id === focusedCard.dataset.jobId);
+        if (
+          focusedJob &&
+          (focusedJob.status === "finished" ||
+            focusedJob.status === "error" ||
+            focusedJob.status === "cancelled")
+        ) {
+          e.preventDefault();
+          deleteJob(focusedJob.id);
+        }
+      }
+    }
+  });
+
+  // Event Bindings
+  els.btnQuit.addEventListener("click", handleQuitApp);
   els.abortShutdownBtn.addEventListener("click", abortShutdown);
 
   els.pasteBtn.addEventListener("click", async () => {
@@ -1069,10 +2121,10 @@
         els.urlInput.value = text.trim();
         els.urlInput.focus();
       } else {
-        showToast("Pano boş.", true);
+        showToast("Pano boş.", "warning");
       }
     } catch (_) {
-      showToast("Panodan okuma başarısız. Ctrl+V ile yapıştırabilirsiniz.", true);
+      showToast("Panodan okuma başarısız. Ctrl+V ile yapıştırabilirsiniz.", "error");
     }
   });
 
@@ -1088,13 +2140,55 @@
     els.previewCard.classList.add("hidden");
   });
 
+  els.previewThumb.addEventListener("error", () => {
+    els.previewThumb.classList.add("hidden");
+    if (els.previewFileIcon.classList.contains("hidden")) {
+      els.previewThumbPlaceholder.classList.remove("hidden");
+    }
+  });
+
   els.modeVideoBtn.addEventListener("click", () => setMode("video"));
   els.modeAudioBtn.addEventListener("click", () => setMode("audio"));
+  els.containerSelect.addEventListener("change", () => {
+    H.saveDownloadPrefs({ container: els.containerSelect.value });
+  });
+  els.audioFormatSelect.addEventListener("change", () => {
+    H.saveDownloadPrefs({ audio_format: els.audioFormatSelect.value });
+  });
   els.downloadBtn.addEventListener("click", handleDownload);
 
   for (const btn of els.tabBtns) {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   }
+
+  function handleCategoryClick(e) {
+    const btn = e.target.closest("[data-category]");
+    if (!btn) return;
+    setCategory(btn.dataset.category);
+  }
+  els.categoryList.addEventListener("click", handleCategoryClick);
+  els.mobileCategories.addEventListener("click", handleCategoryClick);
+
+  els.downloadsSearch.addEventListener("input", () => {
+    state.searchDownloads = els.downloadsSearch.value;
+    renderJobs();
+  });
+
+  els.downloadsSort.addEventListener("change", () => {
+    state.sortBy = els.downloadsSort.value;
+    renderJobs();
+  });
+
+  els.historySearch.addEventListener("input", () => {
+    state.searchHistory = els.historySearch.value;
+    renderHistory();
+  });
+
+  els.bulkPauseBtn.addEventListener("click", () => runBulkAction("pause"));
+  els.bulkResumeBtn.addEventListener("click", () => runBulkAction("resume"));
+  els.bulkCancelBtn.addEventListener("click", () => runBulkAction("cancel"));
+  els.bulkRemoveBtn.addEventListener("click", () => runBulkAction("remove"));
+  els.bulkClearSelBtn.addEventListener("click", clearSelection);
 
   els.pauseAllBtn.addEventListener("click", pauseAllJobs);
   els.resumeAllBtn.addEventListener("click", resumeAllJobs);
@@ -1104,6 +2198,13 @@
   els.saveSettingsBtn.addEventListener("click", saveSettings);
   els.openFolderBtn.addEventListener("click", openDownloadFolder);
   els.openExtensionFolderBtn.addEventListener("click", openExtensionFolder);
+
+  els.settingSoundEffects.addEventListener("change", () => {
+    const enabled = Boolean(els.settingSoundEffects.checked);
+    H.setSoundEnabled(enabled);
+    if (enabled) H.playCompletionChime(true);
+  });
+  els.testSoundBtn.addEventListener("click", () => H.playCompletionChime(true));
 
   els.browserGoBtn.addEventListener("click", () => {
     openInAppBrowser(els.browserUrlInput.value);
@@ -1122,6 +2223,7 @@
   });
 
   // Init
+  applySavedPrefsToControls();
   loadSettings();
   pollJobs();
   pollOffers();

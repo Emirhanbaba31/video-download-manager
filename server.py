@@ -985,6 +985,8 @@ def aria2_poller_loop():
                 any_updated = True
 
                 job["status"] = new_status
+                if fpath and job.get("title") == job.get("url"):
+                    job["title"] = os.path.basename(fpath)
                 job["downloaded_bytes"] = completed
                 if total > 0:
                     job["total_bytes"] = total
