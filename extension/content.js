@@ -164,6 +164,7 @@
             url: targetUrl,
             referer: location.href,
             title: document.title || "",
+            preferCaptured: !isDirectHttp,
           },
           () => {
             void chrome.runtime.lastError;

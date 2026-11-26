@@ -2,6 +2,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
+import math
 import mimetypes
 import os
 import re
@@ -61,6 +62,7 @@ def find_tool(name):
 
 
 FFMPEG = find_tool("ffmpeg")
+FFPROBE = find_tool("ffprobe")
 ARIA2C = find_tool("aria2c")
 if sys.stdout is None:  # windowed exe has no console; print/yt-dlp would crash
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
@@ -344,6 +346,10 @@ def load_jobs():
         if not job_out and isinstance(rec.get("filename"), str) and rec["filename"]:
             job_out = sanitize_filename(os.path.basename(rec["filename"]))
         referer = validate_url(rec.get("_referer")) if rec.get("_referer") else None
+        try:
+            options = parse_download_options(rec)
+        except ValueError:
+            options = dict(DOWNLOAD_OPTION_DEFAULTS)
 
         gid = None
         if kind == "file":
@@ -366,6 +372,7 @@ def load_jobs():
             "container": container,
             "audio_format": audio_format,
             "playlist": bool(rec.get("playlist", False)),
+            **options,
             "status": status,
             "percent": float(rec.get("percent") or 0.0),
             "speed": None,
@@ -452,6 +459,54 @@ def extract_final_path(info):
             if fp:
                 return fp
     return None
+
+
+DOWNLOAD_OPTION_DEFAULTS = {
+    "audio_bitrate": "192",
+    "download_subtitles": False,
+    "subtitle_langs": "tr,en",
+    "embed_metadata": False,
+    "embed_thumbnail": False,
+    "playlist_items": None,
+    "clip_start": None,
+    "clip_end": None,
+}
+PLAYLIST_ITEMS_RE = re.compile(r"^[0-9,\-\s]{1,64}$")
+THUMBNAIL_EMBED_EXTS = ("mp4", "mkv", "m4a", "mp3", "opus", "flac")
+BATCH_MAX_URLS = 25
+
+
+def parse_download_options(src):
+    """Validate optional yt-dlp extras; missing keys fall back to defaults so old clients keep working."""
+    opts = dict(DOWNLOAD_OPTION_DEFAULTS)
+    bitrate = src.get("audio_bitrate")
+    if bitrate is not None:
+        if str(bitrate) not in ("128", "192", "256", "320"):
+            raise ValueError("Geçersiz ses bit hızı.")
+        opts["audio_bitrate"] = str(bitrate)
+    for key in ("download_subtitles", "embed_metadata", "embed_thumbnail"):
+        opts[key] = bool(src.get(key, False))
+    langs = src.get("subtitle_langs")
+    if isinstance(langs, str):
+        cleaned = [re.sub(r"[^a-zA-Z0-9_-]", "", part)[:20] for part in langs.split(",")]
+        cleaned = [c for c in cleaned if c][:20]
+        if cleaned:
+            opts["subtitle_langs"] = ",".join(cleaned)
+    items = src.get("playlist_items")
+    if items not in (None, ""):
+        if not isinstance(items, str) or not PLAYLIST_ITEMS_RE.match(items):
+            raise ValueError("Geçersiz oynatma listesi öğeleri.")
+        opts["playlist_items"] = "".join(items.split()) or None
+    start, end = src.get("clip_start"), src.get("clip_end")
+    if start not in (None, "") or end not in (None, ""):
+        try:
+            start, end = float(start), float(end)
+        except (TypeError, ValueError):
+            raise ValueError("Geçersiz kesit aralığı.")
+        if not (math.isfinite(end) and 0 <= start < end):
+            raise ValueError("Geçersiz kesit aralığı.")
+        opts["clip_start"], opts["clip_end"] = start, end
+    return opts
 
 
 def run_download_job(job_id, gen=0):
@@ -595,16 +650,24 @@ def run_download_job(job_id, gen=0):
             "concurrent_fragment_downloads": 8,  # HLS/DASH parts in parallel
             "http_chunk_size": 10 * 1024 * 1024,  # sidesteps YouTube per-connection throttling
         }
+        if params.get("_referer"):
+            ydl_opts["http_headers"] = {"Referer": params["_referer"]}
         if speed_limit_bps > 0:
             ydl_opts["ratelimit"] = speed_limit_bps
         if FFMPEG:
             ydl_opts["ffmpeg_location"] = os.path.dirname(FFMPEG)
-        if cfg.get("use_aria2") and ARIA2C:
+        clipping = params.get("clip_start") is not None and params.get("clip_end") is not None
+        # aria2 fetches whole files, so ranged (clip) downloads go through yt-dlp/ffmpeg
+        using_aria2 = bool(cfg.get("use_aria2") and ARIA2C) and not clipping
+        if using_aria2:
             aria_args = [
                 "-c",
-                "-x16",
-                "-s16",
+                "-x8",
+                "-s8",
+                "-j8",
                 "-k1M",
+                "--max-tries=5",
+                "--retry-wait=2",
                 "--file-allocation=none",
                 "--summary-interval=1",
                 "--console-log-level=warn",
@@ -620,9 +683,10 @@ def run_download_job(job_id, gen=0):
                 {
                     "key": "FFmpegExtractAudio",
                     "preferredcodec": params["audio_format"],
-                    "preferredquality": "192",
+                    "preferredquality": params.get("audio_bitrate") or "192",
                 }
             ]
+            out_ext = params["audio_format"]
         else:
             h = params["height"]
             if h:
@@ -632,11 +696,46 @@ def run_download_job(job_id, gen=0):
             else:
                 ydl_opts["format"] = "bestvideo+bestaudio/best"
             ydl_opts["merge_output_format"] = params["container"]
+            out_ext = params["container"]
+
+        postprocessors = ydl_opts.setdefault("postprocessors", [])
+        if params.get("download_subtitles"):
+            ydl_opts["writesubtitles"] = True
+            ydl_opts["writeautomaticsub"] = True
+            ydl_opts["subtitleslangs"] = (params.get("subtitle_langs") or "tr,en").split(",")
+        if params.get("embed_metadata"):
+            postprocessors.append({"key": "FFmpegMetadata"})
+        if params.get("embed_thumbnail") and out_ext in THUMBNAIL_EMBED_EXTS:
+            ydl_opts["writethumbnail"] = True
+            postprocessors.append({"key": "EmbedThumbnail"})
+        if params.get("playlist_items"):
+            ydl_opts["playlist_items"] = params["playlist_items"]
+        if clipping:
+            ydl_opts["download_ranges"] = yt_dlp.utils.download_range_func(
+                None, [(params["clip_start"], params["clip_end"])]
+            )
+            ydl_opts["force_keyframes_at_cuts"] = True
 
         _update_job_if_gen(job_id, gen, status="downloading")
 
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(params["url"], download=True)
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(params["url"], download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            if (
+                using_aria2
+                and "aria2c" in str(exc).lower()
+                and not is_job_cancelled(job_id)
+                and not is_job_paused(job_id)
+            ):
+                fallback_opts = dict(ydl_opts)
+                fallback_opts.pop("external_downloader", None)
+                fallback_opts.pop("external_downloader_args", None)
+                _update_job_if_gen(job_id, gen, status="downloading", speed=None, eta=None, error=None)
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    info = ydl.extract_info(params["url"], download=True)
+            else:
+                raise
 
         if is_job_cancelled(job_id):
             _update_job_if_gen(job_id, gen, status="cancelled", speed=None, eta=None)
@@ -729,7 +828,7 @@ def enqueue_job(params):
 
     gid = None
     out_name = params.get("filename") if kind == "file" else None
-    referer = params.get("referer") if kind == "file" else None
+    referer = params.get("referer")
     if kind == "file":
         headers = [f"Referer: {referer}"] if referer else None
         gid = engine_aria2.add(
@@ -749,6 +848,7 @@ def enqueue_job(params):
         "container": params.get("container", "mp4"),
         "audio_format": params.get("audio_format", "mp3"),
         "playlist": bool(params.get("playlist", False)),
+        **{k: params.get(k, v) for k, v in DOWNLOAD_OPTION_DEFAULTS.items()},
         "status": "scheduled" if schedule else "queued",
         "percent": 0.0,
         "speed": None,
@@ -1199,7 +1299,7 @@ def probe_file_info(url, referer=None):
     }
 
 
-def fetch_video_info(url):
+def fetch_video_info(url, referer=None):
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
@@ -1207,6 +1307,8 @@ def fetch_video_info(url):
         "extract_flat": "in_playlist",
         "skip_download": True,
     }
+    if referer:
+        ydl_opts["http_headers"] = {"Referer": referer}
     if FFMPEG:
         ydl_opts["ffmpeg_location"] = os.path.dirname(FFMPEG)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -1238,6 +1340,7 @@ def fetch_video_info(url):
             if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
                 thumbnail = first["thumbnails"][-1].get("url")
 
+    fps_by_height = {}
     if is_playlist:
         heights = list(PLAYLIST_HEIGHTS)
         filesizes = {str(h): None for h in heights}
@@ -1250,6 +1353,9 @@ def fetch_video_info(url):
             h = fmt.get("height")
             if vcodec in (None, "none") or not isinstance(h, int) or h <= 0:
                 continue
+            fps = fmt.get("fps")
+            if isinstance(fps, (int, float)) and fps > 0:
+                fps_by_height[str(h)] = max(fps_by_height.get(str(h), 0), int(fps))
             sz = fmt.get("filesize") or fmt.get("filesize_approx")
             sz_val = int(sz) if isinstance(sz, (int, float)) and sz > 0 else None
             if h not in height_sizes:
@@ -1272,6 +1378,13 @@ def fetch_video_info(url):
         "entry_count": entry_count,
         "heights": heights,
         "filesizes": filesizes,
+        "fps_by_height": fps_by_height,
+        "subtitles": sorted(
+            set(info.get("subtitles") or {}) | set(info.get("automatic_captions") or {})
+        )[:30],
+        "chapters_count": len(info.get("chapters") or []),
+        "view_count": info.get("view_count"),
+        "is_live": bool(info.get("is_live")),
     }
 
 
@@ -1279,7 +1392,7 @@ def resolve_url_info(url, referer=None):
     file_info = probe_file_info(url, referer=referer)
     if file_info is not None:
         return file_info
-    return fetch_video_info(url)
+    return fetch_video_info(url, referer=referer)
 
 
 def request_shutdown():
@@ -1347,6 +1460,166 @@ def resolve_media_path(item_id):
         return None, None, (403, "Desteklenmeyen medya uzantısı.")
 
     return resolved, ctype, None
+
+
+SUBTITLE_EXTS = (".vtt", ".srt")
+SRT_TIME_RE = re.compile(r"(\d{2}:\d{2}:\d{2}),(\d{3})")
+
+
+def list_library():
+    with jobs_lock:
+        ids = [jid for jid, j in jobs.items() if j.get("status") == "finished"]
+    with history_lock:
+        ids += [h.get("id") for h in reversed(history)]
+        titles = {h.get("id"): h.get("title") for h in history}
+    items, seen = [], set()
+    for item_id in ids:
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        resolved, ctype, err = resolve_media_path(item_id)
+        if err:
+            continue
+        try:
+            st = resolved.stat()
+        except OSError:
+            continue
+        items.append({
+            "id": item_id,
+            "title": titles.get(item_id) or resolved.stem,
+            "name": resolved.name,
+            "size": st.st_size,
+            "mtime": st.st_mtime,
+            "type": ctype,
+            "url": f"/media/{urllib.parse.quote(item_id, safe='')}",
+        })
+    return items
+
+
+def find_subtitles(media_path):
+    # yt-dlp writes sidecars as "<stem>.<lang>.vtt" next to the media file
+    prefix = media_path.stem + "."
+    try:
+        return sorted(
+            p for p in media_path.parent.iterdir()
+            if p.is_file() and p.suffix.lower() in SUBTITLE_EXTS and p.name.startswith(prefix)
+        )
+    except OSError:
+        return []
+
+
+def sidecar_subtitles(media_path):
+    lang_start = len(media_path.stem) + 1
+    return [
+        {"index": i, "name": p.name, "lang": p.name[lang_start:-len(p.suffix)] or "und"}
+        for i, p in enumerate(find_subtitles(media_path))
+    ]
+
+
+def run_tool(args, timeout):
+    # returns CompletedProcess (bytes stdout) or None when the tool could not run / timed out
+    try:
+        return subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+media_cache_lock = threading.Lock()
+meta_cache = {}
+thumb_cache = {}
+
+
+def cache_get(cache, key):
+    with media_cache_lock:
+        if key in cache:
+            cache[key] = cache.pop(key)  # move to newest
+            return cache[key]
+    return None
+
+
+def cache_put(cache, key, value, limit):
+    with media_cache_lock:
+        cache.pop(key, None)
+        cache[key] = value
+        while len(cache) > limit:
+            del cache[next(iter(cache))]
+
+
+def _num(value, cast=float):
+    try:
+        out = cast(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _fps(rate):
+    num, _, den = (rate or "").partition("/")
+    num, den = _num(num), _num(den or 1)
+    return round(num / den, 3) if num and den else None
+
+
+def probe_media(path, size):
+    meta = {
+        "duration": None, "width": None, "height": None, "fps": None, "bitrate": None,
+        "video_codec": None, "audio_codec": None, "audio_channels": None, "sample_rate": None,
+        "format_name": None, "size": size, "chapters": [], "subtitle_tracks": [],
+    }
+    if not FFPROBE:
+        return meta
+    proc = run_tool(
+        [FFPROBE, "-v", "quiet", "-print_format", "json",
+         "-show_format", "-show_streams", "-show_chapters", str(path)],
+        timeout=10,
+    )
+    try:
+        data = json.loads(proc.stdout) if proc and proc.returncode == 0 else {}
+    except ValueError:
+        data = {}
+    fmt = data.get("format") or {}
+    meta["duration"] = _num(fmt.get("duration"))
+    meta["bitrate"] = _num(fmt.get("bit_rate"), int)
+    meta["format_name"] = fmt.get("format_name")
+    for s in data.get("streams") or []:
+        kind, tags = s.get("codec_type"), s.get("tags") or {}
+        if kind == "video" and meta["video_codec"] is None and not (s.get("disposition") or {}).get("attached_pic"):
+            meta["video_codec"] = s.get("codec_name")
+            meta["width"], meta["height"] = s.get("width"), s.get("height")
+            meta["fps"] = _fps(s.get("avg_frame_rate")) or _fps(s.get("r_frame_rate"))
+        elif kind == "audio" and meta["audio_codec"] is None:
+            meta["audio_codec"] = s.get("codec_name")
+            meta["audio_channels"] = s.get("channels")
+            meta["sample_rate"] = _num(s.get("sample_rate"), int)
+        elif kind == "subtitle":
+            meta["subtitle_tracks"].append({
+                "index": s.get("index"),
+                "language": tags.get("language"),
+                "title": tags.get("title"),
+                "codec": s.get("codec_name"),
+            })
+    for c in data.get("chapters") or []:
+        meta["chapters"].append({
+            "title": (c.get("tags") or {}).get("title"),
+            "start": _num(c.get("start_time")),
+            "end": _num(c.get("end_time")),
+        })
+    return meta
+
+
+def unique_path(directory, stem, suffix):
+    candidate = directory / f"{stem}{suffix}"
+    n = 2
+    while candidate.exists():
+        candidate = directory / f"{stem} ({n}){suffix}"
+        n += 1
+    return candidate
 
 
 class VDMHandler(BaseHTTPRequestHandler):
@@ -1433,6 +1706,7 @@ class VDMHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         self.end_headers()
         if not head_only:
             self.wfile.write(data)
@@ -1593,6 +1867,10 @@ class VDMHandler(BaseHTTPRequestHandler):
             elif path == "/api/offers":
                 payload = desktop_ctrl.pop_offers() if desktop_ctrl is not None else []
                 self.send_json(200, payload)
+            elif path == "/api/library":
+                self.send_json(200, list_library())
+            elif path.startswith("/api/media/") and len(path.strip("/").split("/")) >= 4:
+                self.handle_media_api("GET", path.strip("/").split("/"))
             elif path.startswith("/media/"):
                 media_id = urllib.parse.unquote(path[len("/media/"):])
                 if not media_id or "/" in media_id:
@@ -1626,6 +1904,10 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_post_info(body)
             elif path == "/api/download":
                 self.handle_post_download(body)
+            elif path == "/api/download-batch":
+                self.handle_post_download_batch(body)
+            elif path == "/api/window-theme":
+                self.handle_post_window_theme(body)
             elif path == "/api/jobs/clear":
                 self.handle_clear_jobs()
             elif path == "/api/jobs/pause-all":
@@ -1640,6 +1922,8 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_open_file(body)
             elif path == "/api/open-file":
                 self.handle_open_media_file(body)
+            elif path.startswith("/api/media/") and len(path.strip("/").split("/")) >= 4:
+                self.handle_media_api("POST", path.strip("/").split("/"), body)
             elif path == "/api/open-folder":
                 self.handle_open_folder()
             elif path == "/api/open-extension-folder":
@@ -1870,58 +2154,47 @@ class VDMHandler(BaseHTTPRequestHandler):
         threading.Thread(target=desktop_ctrl.open_browser, args=(url,), daemon=True).start()
         self.send_json(200, {"ok": True})
 
-    def handle_post_download(self, body):
-        url = validate_url(body.get("url"))
-        if not url:
-            self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
-            return
-
+    @staticmethod
+    def build_download_params(body, url):
+        """Validate a download request body for an already-validated url; raises ValueError(message)."""
         kind = body.get("kind", "media")
         if kind not in ("file", "media"):
-            self.send_json(400, {"error": "Geçersiz indirme türü."})
-            return
+            raise ValueError("Geçersiz indirme türü.")
 
         schedule = body.get("schedule", False)
         if not isinstance(schedule, bool):
-            self.send_json(400, {"error": "Geçersiz zamanlama değeri."})
-            return
+            raise ValueError("Geçersiz zamanlama değeri.")
 
         referer = body.get("referer")
         if referer is not None and referer != "":
             referer = validate_url(referer)
             if not referer:
-                self.send_json(400, {"error": "Geçersiz referer bağlantısı."})
-                return
+                raise ValueError("Geçersiz referer bağlantısı.")
         else:
             referer = None
 
         filename = body.get("filename")
         if filename is not None:
             if not isinstance(filename, str):
-                self.send_json(400, {"error": "Geçersiz dosya adı."})
-                return
+                raise ValueError("Geçersiz dosya adı.")
             filename = sanitize_filename(filename) if filename.strip() else None
 
         mode = body.get("mode", "video")
         if mode not in ("video", "audio"):
-            self.send_json(400, {"error": "Geçersiz indirme modu."})
-            return
+            raise ValueError("Geçersiz indirme modu.")
 
         height = body.get("height")
         if height is not None:
             if not isinstance(height, int) or isinstance(height, bool) or height <= 0:
-                self.send_json(400, {"error": "Geçersiz çözünürlük değeri."})
-                return
+                raise ValueError("Geçersiz çözünürlük değeri.")
 
         container = body.get("container", "mp4")
         if container not in ("mp4", "mkv", "webm"):
-            self.send_json(400, {"error": "Geçersiz video kapsayıcısı."})
-            return
+            raise ValueError("Geçersiz video kapsayıcısı.")
 
         audio_format = body.get("audio_format", "mp3")
         if audio_format not in ("mp3", "m4a", "opus"):
-            self.send_json(400, {"error": "Geçersiz ses formatı."})
-            return
+            raise ValueError("Geçersiz ses formatı.")
 
         playlist = bool(body.get("playlist", False))
         title = body.get("title")
@@ -1930,26 +2203,76 @@ class VDMHandler(BaseHTTPRequestHandler):
         else:
             title = title.strip()[:300]
 
+        return {
+            "kind": kind,
+            "url": url,
+            "filename": filename,
+            "referer": referer,
+            "schedule": schedule,
+            "mode": mode,
+            "height": height if mode == "video" else None,
+            "container": container,
+            "audio_format": audio_format,
+            "playlist": playlist,
+            "title": title,
+            **parse_download_options(body),
+        }
+
+    def handle_post_download(self, body):
+        url = validate_url(body.get("url"))
+        if not url:
+            self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
+            return
         try:
-            job_id = enqueue_job(
-                {
-                    "kind": kind,
-                    "url": url,
-                    "filename": filename,
-                    "referer": referer,
-                    "schedule": schedule,
-                    "mode": mode,
-                    "height": height if mode == "video" else None,
-                    "container": container,
-                    "audio_format": audio_format,
-                    "playlist": playlist,
-                    "title": title,
-                }
-            )
+            params = self.build_download_params(body, url)
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+
+        try:
+            job_id = enqueue_job(params)
         except Exception as exc:
             self.send_json(500, {"error": str(exc) or "İndirme başlatılamadı."})
             return
         self.send_json(200, {"id": job_id})
+
+    def handle_post_download_batch(self, body):
+        raw_urls = body.get("urls")
+        if not isinstance(raw_urls, list) or not raw_urls:
+            self.send_json(400, {"error": "URL listesi bekleniyor."})
+            return
+        urls = []
+        for raw in raw_urls:
+            url = validate_url(raw)
+            if not url:
+                self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
+                return
+            if url not in urls:
+                urls.append(url)
+        if len(urls) > BATCH_MAX_URLS:
+            self.send_json(400, {"error": f"En fazla {BATCH_MAX_URLS} bağlantı eklenebilir."})
+            return
+        # per-url title/filename would collide across the batch; each job is titled by its url
+        shared = {k: v for k, v in body.items() if k not in ("urls", "url", "title", "filename")}
+        try:
+            params_list = [self.build_download_params(shared, url) for url in urls]
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+
+        ids = []
+        try:
+            for params in params_list:
+                ids.append(enqueue_job(params))
+        except Exception as exc:
+            self.send_json(500, {"error": str(exc) or "İndirme başlatılamadı.", "ids": ids})
+            return
+        self.send_json(200, {"ok": True, "ids": ids, "count": len(ids)})
+
+    def handle_post_window_theme(self, body):
+        bg, accent = body.get("bg"), body.get("accent")
+        titlebar.apply_theme(bg, accent)  # ignores invalid colors / non-Windows by design
+        self.send_json(200, {"ok": True})
 
     def handle_pause_job(self, job_id):
         res = pause_job(job_id)
@@ -2121,6 +2444,154 @@ class VDMHandler(BaseHTTPRequestHandler):
             return
         os.startfile(str(resolved))
         self.send_json(200, {"ok": True})
+
+    def send_bytes(self, ctype, data, cache_control="no-store"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_media_api(self, method, parts, body=None):
+        # parts: ["api", "media", <id>, <action>, (<index>)]
+        resolved, ctype, err = resolve_media_path(urllib.parse.unquote(parts[2]))
+        if err:
+            status, msg = err
+            self.send_json(status, {"error": msg})
+            return
+        action = parts[3]
+        if method == "POST" and action == "reveal" and len(parts) == 4:
+            subprocess.Popen(["explorer", f"/select,{resolved}"])
+            self.send_json(200, {"ok": True})
+        elif method == "GET" and action == "meta" and len(parts) == 4:
+            st = resolved.stat()
+            key = (str(resolved), st.st_mtime, st.st_size)
+            meta = cache_get(meta_cache, key)
+            if meta is None:
+                meta = probe_media(resolved, st.st_size)
+                if FFPROBE:  # don't pin the empty fallback in cache
+                    cache_put(meta_cache, key, meta, 128)
+            self.send_json(200, dict(meta, sidecar_subtitles=sidecar_subtitles(resolved)))
+        elif method == "GET" and action == "thumb" and len(parts) == 4:
+            self.handle_media_thumb(resolved, ctype)
+        elif method == "GET" and action == "embedded-subtitle" and len(parts) == 5 and parts[4].isdigit():
+            if not FFMPEG:
+                self.send_json(503, {"error": "ffmpeg bulunamadı."})
+                return
+            proc = run_tool(
+                [FFMPEG, "-hide_banner", "-loglevel", "error", "-i", str(resolved),
+                 "-map", f"0:{int(parts[4])}", "-f", "webvtt", "pipe:1"],
+                timeout=15,
+            )
+            if not proc or proc.returncode != 0 or not proc.stdout:
+                self.send_json(404, {"error": "Gömülü altyazı çıkarılamadı."})
+                return
+            self.send_bytes("text/vtt; charset=utf-8", proc.stdout)
+        elif method == "POST" and action == "clip" and len(parts) == 4:
+            self.handle_media_clip(resolved, body or {})
+        elif method == "GET" and action == "subtitles" and len(parts) == 4:
+            self.send_json(200, sidecar_subtitles(resolved))
+        elif method == "GET" and action == "subtitles" and len(parts) == 5 and parts[4].isdigit():
+            subs = find_subtitles(resolved)
+            idx = int(parts[4])
+            if idx >= len(subs):
+                self.send_json(404, {"error": "Altyazı bulunamadı."})
+                return
+            try:
+                text = subs[idx].read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                self.send_json(404, {"error": "Altyazı okunamadı."})
+                return
+            if subs[idx].suffix.lower() == ".srt":
+                text = "WEBVTT\n\n" + SRT_TIME_RE.sub(r"\1.\2", text.replace("\r\n", "\n"))
+            data = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/vtt; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_json(404, {"error": "Uç nokta bulunamadı."})
+
+    def handle_media_thumb(self, resolved, ctype):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        t = _num(query.get("t", ["3.0"])[0])
+        w = _num(query.get("w", ["320"])[0], int)
+        if t is None or t < 0 or w is None or not 120 <= w <= 640:
+            self.send_json(400, {"error": "Geçersiz t veya w parametresi."})
+            return
+        if ctype.startswith("audio/"):
+            self.send_json(404, {"error": "Ses dosyasının küçük resmi yok."})
+            return
+        if not FFMPEG:
+            self.send_json(503, {"error": "ffmpeg bulunamadı."})
+            return
+        st = resolved.stat()
+        key = (str(resolved), st.st_mtime, round(t, 1), w)
+        data = cache_get(thumb_cache, key)
+        if data is None:
+            proc = run_tool(
+                [FFMPEG, "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(resolved),
+                 "-frames:v", "1", "-vf", f"scale={w}:-2", "-f", "image2", "-vcodec", "mjpeg",
+                 "-q:v", "4", "pipe:1"],
+                timeout=10,
+            )
+            data = proc.stdout if proc and proc.returncode == 0 else b""
+            if not data:
+                self.send_json(404, {"error": "Küçük resim oluşturulamadı."})
+                return
+            cache_put(thumb_cache, key, data, 160)
+        self.send_bytes("image/jpeg", data, "private, max-age=3600")
+
+    def handle_media_clip(self, resolved, body):
+        start, end, title = body.get("start"), body.get("end"), body.get("title")
+        if isinstance(start, bool) or isinstance(end, bool):
+            start = end = None
+        start, end = _num(start), _num(end)
+        if start is None or end is None or not (0 <= start < end) or end - start > 3600:
+            self.send_json(400, {"error": "Geçersiz aralık: 0 <= start < end ve en fazla 3600 sn olmalı."})
+            return
+        if not FFMPEG:
+            self.send_json(503, {"error": "ffmpeg bulunamadı."})
+            return
+        if not isinstance(title, str) or not title.strip():
+            title = f"{resolved.stem} [{start:g}-{end:g}]"
+        title = title.strip()[:200]
+        dl_dir = Path(get_settings()["download_dir"])
+        os.makedirs(dl_dir, exist_ok=True)
+        out = unique_path(dl_dir, sanitize_filename(title), resolved.suffix)
+        base = [FFMPEG, "-hide_banner", "-loglevel", "error", "-n",
+                "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(resolved)]
+        ok = False
+        for extra in (["-c", "copy", "-avoid_negative_ts", "make_zero"], []):
+            proc = run_tool(base + extra + [str(out)], timeout=120)
+            if proc and proc.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+                ok = True
+                break
+            try:
+                out.unlink()
+            except OSError:
+                pass
+        if not ok:
+            self.send_json(500, {"error": "Klip oluşturulamadı."})
+            return
+        size = out.stat().st_size
+        clip_id = str(uuid.uuid4())
+        append_history({
+            "id": clip_id,
+            "title": title,
+            "url": None,
+            "path": str(out),
+            "mode": "clip",
+            "height": None,
+            "date": datetime.now().isoformat(timespec="seconds"),
+            "size": size,
+            "kind": "media",
+        })
+        self.send_json(200, {"ok": True, "id": clip_id, "title": title, "filename": out.name,
+                             "path": str(out), "size": size})
 
     def handle_open_folder(self):
         dl_dir = get_settings()["download_dir"]

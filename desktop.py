@@ -131,18 +131,25 @@ else:
     _kernel32 = None
 
 
-def create_tray_icon_image():
+def create_tray_icon_image(static_dir=None):
+    if static_dir is not None:
+        logo_path = Path(static_dir) / "logo.png"
+        if logo_path.is_file():
+            try:
+                with Image.open(logo_path) as im:
+                    return im.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+            except Exception:
+                pass
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle(
         [2, 2, 61, 61],
         radius=14,
-        fill=(0, 0, 0, 255),
-        outline=(0, 255, 136, 255),
+        fill=(12, 12, 16, 255),
+        outline=(225, 29, 72, 255),
         width=2,
     )
-    draw.rectangle([26, 13, 38, 35], fill=(0, 255, 136, 255))
-    draw.polygon([(15, 33), (49, 33), (32, 51)], fill=(0, 255, 136, 255))
+    draw.polygon([(22, 18), (48, 32), (22, 46)], fill=(225, 29, 72, 255))
     return img
 
 
@@ -553,7 +560,7 @@ class DesktopController:
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Çıkış", self._on_tray_exit),
             )
-            icon = pystray.Icon("VDM", create_tray_icon_image(), "VDM", menu)
+            icon = pystray.Icon("VDM", create_tray_icon_image(self._static_dir), "VDM", menu)
             self._tray_icon = icon
             threading.Thread(target=self._run_tray, args=(icon,), daemon=True).start()
         except Exception:

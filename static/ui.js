@@ -10,33 +10,81 @@
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   function animationsAllowed() {
-    return currentPrefs.animations && !reducedMotionQuery.matches;
+    return currentPrefs.motion !== "off" && !reducedMotionQuery.matches;
   }
 
-  // ===== Appearance / Accent Theme =====
+  function vivid3DAllowed() {
+    return currentPrefs.motion === "vivid" && !reducedMotionQuery.matches;
+  }
+
+  let titlebarSyncTimer = null;
+  function syncWindowTitlebar(bgHex, accentHex) {
+    clearTimeout(titlebarSyncTimer);
+    titlebarSyncTimer = setTimeout(() => {
+      fetch("/api/window-theme", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bg: bgHex, accent: accentHex }),
+      }).catch(() => {});
+    }, 100);
+  }
+
+  // ===== Appearance / Full Obsidian Prism Theme Studio =====
   function applyAppearance(prefs) {
     currentPrefs = prefs || H.getAppearancePrefs();
-    const theme = H.ACCENT_THEMES[currentPrefs.accent] || H.ACCENT_THEMES.green;
+    const theme = H.resolveAccentTheme(currentPrefs.accent, currentPrefs.customColor);
+    const surface = (H.SURFACE_MOODS && H.SURFACE_MOODS[currentPrefs.surface]) || {
+      name: "Obsidyen",
+      isLight: false,
+      bg0: "#0c0d10",
+      bgDeep: "#08090c",
+      bg1: "#15171c",
+      bg1Solid: "#15171c",
+      bg2: "#1d2027",
+      bg2Solid: "#1d2027",
+      bg3: "#262a33",
+      titlebarBg: "#0c0d10",
+    };
     const root = document.documentElement;
+    const isLight = Boolean(surface.isLight);
 
-    root.style.setProperty("--neon", theme.neon);
-    root.style.setProperty("--neon-rgb", theme.rgb);
-    root.style.setProperty("--neon-dim", theme.dim);
-    root.style.setProperty("--neon-dim-rgb", theme.dimRgb);
-    root.style.setProperty("--accent-2", theme.secondary);
-    root.style.setProperty("--accent-2-rgb", theme.secondaryRgb);
-    root.style.setProperty("--on-primary", theme.onPrimary);
-    root.style.setProperty("--neon-soft", `rgba(${theme.rgb}, 0.12)`);
-    root.style.setProperty("--neon-glow", `rgba(${theme.rgb}, 0.24)`);
-    root.style.setProperty("--border-strong", `rgba(${theme.rgb}, 0.36)`);
+    root.style.setProperty("--bg-0", surface.bg0);
+    root.style.setProperty("--bg-deep", surface.bgDeep);
+    root.style.setProperty("--bg-1", surface.bg1);
+    root.style.setProperty("--bg-1-solid", surface.bg1Solid);
+    root.style.setProperty("--bg-2", surface.bg2);
+    root.style.setProperty("--bg-2-solid", surface.bg2Solid);
+    root.style.setProperty("--bg-3", surface.bg3);
+
+    // On Porcelain light gallery surface, invert pale Mercury to sleek obsidian ink
+    const effectiveAccent =
+      isLight && currentPrefs.accent === "mercury"
+        ? { neon: "#0f172a", rgb: "15, 23, 42", dim: "#020617", dimRgb: "2, 6, 23", secondary: "#3b82f6", secondaryRgb: "59, 130, 246", onPrimary: "#ffffff", name: theme.name }
+        : theme;
+
+    root.style.setProperty("--neon", effectiveAccent.neon);
+    root.style.setProperty("--neon-rgb", effectiveAccent.rgb);
+    root.style.setProperty("--neon-dim", effectiveAccent.dim);
+    root.style.setProperty("--neon-dim-rgb", effectiveAccent.dimRgb);
+    root.style.setProperty("--accent-2", effectiveAccent.secondary);
+    root.style.setProperty("--accent-2-rgb", effectiveAccent.secondaryRgb);
+    root.style.setProperty("--on-primary", effectiveAccent.onPrimary);
+    root.style.setProperty("--neon-soft", `rgba(${effectiveAccent.rgb}, ${isLight ? 0.11 : 0.14})`);
+    root.style.setProperty("--neon-glow", `rgba(${effectiveAccent.rgb}, 0.24)`);
+    root.style.setProperty("--border-strong", isLight ? "rgba(20, 20, 22, 0.2)" : `rgba(${effectiveAccent.rgb}, 0.36)`);
 
     const sparkGrad = document.getElementById("spark-grad");
     if (sparkGrad) {
       const stops = sparkGrad.querySelectorAll("stop");
-      for (const s of stops) s.setAttribute("stop-color", theme.neon);
+      for (const s of stops) s.setAttribute("stop-color", effectiveAccent.neon);
     }
 
-    document.body.classList.toggle("no-animations", !currentPrefs.animations);
+    document.body.dataset.surface = currentPrefs.surface || "obsidian";
+    document.body.dataset.backdrop = currentPrefs.backdrop || "minimal";
+    document.body.dataset.motion = currentPrefs.motion || "vivid";
+    document.body.classList.toggle("theme-light", isLight);
+    document.body.classList.toggle("no-animations", currentPrefs.motion === "off");
+    document.body.classList.toggle("motion-vivid", vivid3DAllowed());
     document.body.classList.toggle("compact-mode", Boolean(currentPrefs.compact));
 
     for (const btn of document.querySelectorAll("[data-accent]")) {
@@ -44,67 +92,127 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     }
-    const animEl = document.getElementById("setting-animations");
-    if (animEl) animEl.checked = Boolean(currentPrefs.animations);
+    for (const btn of document.querySelectorAll("[data-surface]")) {
+      const active = btn.dataset.surface === currentPrefs.surface;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    for (const btn of document.querySelectorAll("[data-backdrop]")) {
+      const active = btn.dataset.backdrop === currentPrefs.backdrop;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    for (const btn of document.querySelectorAll("[data-motion]")) {
+      const active = btn.dataset.motion === currentPrefs.motion;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+
+    const colorVal = currentPrefs.accent === "custom" ? currentPrefs.customColor : theme.neon;
+    const setCustomEl = document.getElementById("setting-custom-color");
+    if (setCustomEl && setCustomEl.value.toLowerCase() !== colorVal.toLowerCase()) setCustomEl.value = colorVal;
+    const quickCustomEl = document.getElementById("quick-custom-color");
+    if (quickCustomEl && quickCustomEl.value.toLowerCase() !== colorVal.toLowerCase()) quickCustomEl.value = colorVal;
+    const hexLabel = document.getElementById("setting-custom-hex");
+    if (hexLabel) hexLabel.textContent = colorVal.toUpperCase();
+    const qtLabel = document.getElementById("qt-sub-label");
+    if (qtLabel) qtLabel.textContent = currentPrefs.accent === "custom" ? colorVal.toUpperCase() : theme.name;
+
     const compactEl = document.getElementById("setting-compact");
     if (compactEl) compactEl.checked = Boolean(currentPrefs.compact);
 
-    ambient.onThemeOrMotionChange();
+    syncWindowTitlebar(surface.titlebarBg, effectiveAccent.neon);
+    if (window.VDMWebGL3D) window.VDMWebGL3D.onThemeOrMotionChange();
   }
 
-  // ===== Ambient Aurora & Particle Canvas (Low-Res, Visibility-Paused) =====
+  // ===== Ambient Aurora / 3D Prism Grid / Minimal Canvas =====
   const ambient = (() => {
     let canvas = null;
     let ctx = null;
     let rafId = 0;
     let lastTs = 0;
     let t = 0;
-    const W = 360;
-    const H_PX = 200;
+    let pointerX = 0.5;
+    let pointerY = 0.35;
+    const W = 400;
+    const H_PX = 225;
 
     const particles = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       particles.push({
         x: Math.random() * W,
         y: Math.random() * H_PX,
-        vx: (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 9,
         vy: -2 - Math.random() * 6,
-        r: 0.7 + Math.random() * 1.4,
-        alpha: 0.15 + Math.random() * 0.35,
-        secondary: i % 5 === 0,
+        r: 0.7 + Math.random() * 1.5,
+        alpha: 0.16 + Math.random() * 0.36,
+        secondary: i % 4 === 0,
       });
     }
 
     function drawFrame(dt) {
       if (!ctx) return;
-      const theme = H.ACCENT_THEMES[currentPrefs.accent] || H.ACCENT_THEMES.green;
+      const theme = H.resolveAccentTheme(currentPrefs.accent, currentPrefs.customColor);
       t += dt;
-
       ctx.clearRect(0, 0, W, H_PX);
 
-      // Slow organic aurora blobs
+      const mode = currentPrefs.backdrop || "aurora";
+      if (mode === "minimal") return;
+
+      if (mode === "prism") {
+        // 3D perspective depth horizon + floating interactive nodes
+        const px = (pointerX - 0.5) * 26;
+        const py = (pointerY - 0.5) * 16;
+
+        // Soft crown glow
+        const crown = ctx.createRadialGradient(W * 0.5 + px, H_PX * 0.15 + py, 0, W * 0.5, H_PX * 0.3, 210);
+        crown.addColorStop(0, `rgba(${theme.rgb}, 0.15)`);
+        crown.addColorStop(0.5, `rgba(${theme.secondaryRgb}, 0.06)`);
+        crown.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = crown;
+        ctx.fillRect(0, 0, W, H_PX);
+
+        // Perspective grid lines converging subtly toward cursor
+        const vpX = W * 0.5 + px * 1.4;
+        const vpY = H_PX * 0.22 + py;
+        ctx.strokeStyle = `rgba(${theme.rgb}, 0.12)`;
+        ctx.lineWidth = 0.8;
+        for (let i = -6; i <= 6; i++) {
+          ctx.beginPath();
+          ctx.moveTo(vpX + i * 16, vpY);
+          ctx.lineTo(W * 0.5 + i * 74, H_PX + 10);
+          ctx.stroke();
+        }
+        for (let r = 1; r <= 7; r++) {
+          const p = ((r / 7) + (t * 0.08)) % 1;
+          const y = vpY + Math.pow(p, 1.8) * (H_PX - vpY + 12);
+          ctx.strokeStyle = `rgba(${theme.secondaryRgb}, ${(0.04 + p * 0.12).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+
+        // Drifting depth nodes
+        for (const p of particles) {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.y < -4) { p.y = H_PX + 4; p.x = Math.random() * W; }
+          if (p.x < -4) p.x = W + 4;
+          if (p.x > W + 4) p.x = -4;
+          ctx.fillStyle = `rgba(${p.secondary ? theme.secondaryRgb : theme.rgb}, ${p.alpha})`;
+          ctx.beginPath();
+          ctx.arc(p.x + px * 0.25, p.y + py * 0.25, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        return;
+      }
+
+      // Default: Organic Aurora Mesh
       const blobs = [
-        {
-          x: W * (0.28 + 0.14 * Math.sin(t * 0.17)),
-          y: H_PX * (0.16 + 0.12 * Math.cos(t * 0.13)),
-          r: 165,
-          rgb: theme.rgb,
-          a: 0.13,
-        },
-        {
-          x: W * (0.76 + 0.12 * Math.cos(t * 0.14 + 1.2)),
-          y: H_PX * (0.24 + 0.15 * Math.sin(t * 0.11)),
-          r: 145,
-          rgb: theme.secondaryRgb,
-          a: 0.065,
-        },
-        {
-          x: W * (0.52 + 0.18 * Math.sin(t * 0.09 + 2.4)),
-          y: H_PX * (0.88 + 0.08 * Math.cos(t * 0.12)),
-          r: 170,
-          rgb: theme.dimRgb,
-          a: 0.09,
-        },
+        { x: W * (0.26 + 0.14 * Math.sin(t * 0.17)), y: H_PX * (0.16 + 0.12 * Math.cos(t * 0.13)), r: 175, rgb: theme.rgb, a: 0.15 },
+        { x: W * (0.76 + 0.12 * Math.cos(t * 0.14 + 1.2)), y: H_PX * (0.24 + 0.15 * Math.sin(t * 0.11)), r: 155, rgb: theme.secondaryRgb, a: 0.085 },
+        { x: W * (0.52 + 0.18 * Math.sin(t * 0.09 + 2.4)), y: H_PX * (0.86 + 0.08 * Math.cos(t * 0.12)), r: 175, rgb: theme.dimRgb, a: 0.1 },
       ];
 
       for (const b of blobs) {
@@ -116,14 +224,10 @@
         ctx.fillRect(0, 0, W, H_PX);
       }
 
-      // Drifting subtle particles
       for (const p of particles) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        if (p.y < -4) {
-          p.y = H_PX + 4;
-          p.x = Math.random() * W;
-        }
+        if (p.y < -4) { p.y = H_PX + 4; p.x = Math.random() * W; }
         if (p.x < -4) p.x = W + 4;
         if (p.x > W + 4) p.x = -4;
 
@@ -135,7 +239,7 @@
     }
 
     function loop(ts) {
-      if (document.visibilityState === "hidden" || !animationsAllowed()) {
+      if (document.visibilityState === "hidden" || !animationsAllowed() || currentPrefs.backdrop === "minimal") {
         rafId = 0;
         return;
       }
@@ -148,7 +252,7 @@
 
     function start() {
       if (!canvas || !ctx) return;
-      if (!animationsAllowed() || document.visibilityState === "hidden") {
+      if (!animationsAllowed() || document.visibilityState === "hidden" || currentPrefs.backdrop === "minimal") {
         stop();
         drawFrame(0);
         return;
@@ -174,6 +278,11 @@
       ctx = canvas.getContext("2d", { alpha: true });
       drawFrame(0);
       start();
+      window.addEventListener("pointermove", (e) => {
+        if (currentPrefs.backdrop !== "prism") return;
+        pointerX = e.clientX / Math.max(1, window.innerWidth);
+        pointerY = e.clientY / Math.max(1, window.innerHeight);
+      }, { passive: true });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") stop();
         else start();
@@ -185,6 +294,71 @@
 
     return { init, onThemeOrMotionChange: start };
   })();
+
+  // ===== Physical 3D Case Tilt & Studio Softbox Specular Reflection =====
+  function init3DInteractions() {
+    const TILT_SELECTOR = ".poster-card, .brand-logo-3d, .audio-disc-3d-wrap";
+    let activeCard = null;
+    let raf = 0;
+    let lastEvent = null;
+
+    function updateTilt() {
+      raf = 0;
+      if (!activeCard || !lastEvent || !animationsAllowed()) return;
+      const r = activeCard.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const x = Math.min(1, Math.max(0, (lastEvent.clientX - r.left) / r.width));
+      const y = Math.min(1, Math.max(0, (lastEvent.clientY - r.top) / r.height));
+      activeCard.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
+      activeCard.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
+
+      const vivid = vivid3DAllowed();
+      const maxDeg = activeCard.classList.contains("brand-logo-3d")
+        ? (vivid ? 16 : 9)
+        : activeCard.classList.contains("audio-disc-3d-wrap")
+        ? (vivid ? 14 : 8)
+        : (vivid ? 11 : 5.5);
+      const rx = (0.5 - y) * maxDeg;
+      const ry = (x - 0.5) * maxDeg;
+      activeCard.style.transform = `perspective(1050px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-4px)`;
+    }
+
+    document.addEventListener("pointermove", (e) => {
+      if (!animationsAllowed()) return;
+      const card = e.target.closest(TILT_SELECTOR);
+      if (activeCard && activeCard !== card) {
+        activeCard.style.transform = "";
+        activeCard = null;
+      }
+      if (!card) return;
+      activeCard = card;
+      lastEvent = e;
+      if (!raf) raf = requestAnimationFrame(updateTilt);
+    }, { passive: true });
+
+    document.addEventListener("pointerleave", () => {
+      if (activeCard) {
+        activeCard.style.transform = "";
+        activeCard = null;
+      }
+    });
+  }
+
+  // ===== Sliding Liquid Horizontal Dock Pill =====
+  function updateNavPill() {
+    const nav = document.getElementById("sidebar-nav");
+    const pill = document.getElementById("nav-active-pill");
+    if (!nav || !pill) return;
+    const active = nav.querySelector(".nav-item.active");
+    if (!active) {
+      pill.style.opacity = "0";
+      return;
+    }
+    pill.style.opacity = "1";
+    pill.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+    pill.style.width = `${active.offsetWidth}px`;
+    pill.style.height = `${active.offsetHeight}px`;
+  }
 
   // ===== 600ms Completion Neon Particle Burst =====
   const burst = (() => {
@@ -220,7 +394,7 @@
         }
       }
 
-      const theme = H.ACCENT_THEMES[currentPrefs.accent] || H.ACCENT_THEMES.green;
+      const theme = H.resolveAccentTheme(currentPrefs.accent, currentPrefs.customColor);
       const now = performance.now();
       const count = 24;
       for (let i = 0; i < count; i++) {
@@ -911,18 +1085,63 @@
         applyAppearance(next);
       });
     }
-    const animEl = document.getElementById("setting-animations");
-    if (animEl) {
-      animEl.addEventListener("change", () => {
-        const next = H.saveAppearancePrefs({ animations: Boolean(animEl.checked) });
+    for (const btn of document.querySelectorAll("[data-surface]")) {
+      btn.addEventListener("click", () => {
+        const next = H.saveAppearancePrefs({ surface: btn.dataset.surface });
         applyAppearance(next);
       });
     }
+    for (const btn of document.querySelectorAll("[data-backdrop]")) {
+      btn.addEventListener("click", () => {
+        const next = H.saveAppearancePrefs({ backdrop: btn.dataset.backdrop });
+        applyAppearance(next);
+      });
+    }
+    for (const btn of document.querySelectorAll("[data-motion]")) {
+      btn.addEventListener("click", () => {
+        const m = btn.dataset.motion;
+        const next = H.saveAppearancePrefs({ motion: m, animations: m !== "off" });
+        applyAppearance(next);
+      });
+    }
+
+    const bindColorInput = (id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", () => {
+        const next = H.saveAppearancePrefs({ accent: "custom", customColor: el.value });
+        applyAppearance(next);
+      });
+    };
+    bindColorInput("setting-custom-color");
+    bindColorInput("quick-custom-color");
+
     const compactEl = document.getElementById("setting-compact");
     if (compactEl) {
       compactEl.addEventListener("change", () => {
         const next = H.saveAppearancePrefs({ compact: Boolean(compactEl.checked) });
         applyAppearance(next);
+      });
+    }
+
+    // Quick Theme Popover in Sidebar
+    const qtBtn = document.getElementById("quick-theme-btn");
+    const qtPop = document.getElementById("quick-theme-popover");
+    const qtClose = document.getElementById("quick-theme-close");
+    if (qtBtn && qtPop) {
+      const setQt = (open) => {
+        qtPop.classList.toggle("hidden", !open);
+        qtBtn.setAttribute("aria-expanded", String(open));
+      };
+      qtBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setQt(qtPop.classList.contains("hidden"));
+      });
+      if (qtClose) qtClose.addEventListener("click", () => setQt(false));
+      document.addEventListener("click", (e) => {
+        if (!qtPop.classList.contains("hidden") && !qtPop.contains(e.target) && !qtBtn.contains(e.target)) {
+          setQt(false);
+        }
       });
     }
   }
@@ -940,18 +1159,37 @@
   function init(opts) {
     callbacks = opts || {};
     applyAppearance(H.getAppearancePrefs());
-    ambient.init();
+    if (window.VDMWebGL3D) window.VDMWebGL3D.init();
+    init3DInteractions();
     initRipples();
     recentMenu.init();
     palette.init();
     onboarding.init();
     bindAppearanceSettings();
+    requestAnimationFrame(updateNavPill);
+    window.addEventListener("resize", updateNavPill);
   }
 
   window.VDMUI = {
     init,
     applyAppearance,
     animationsAllowed,
+    updateNavPill,
+    setLiveSpeed: (bps) => {
+      if (window.VDMWebGL3D) window.VDMWebGL3D.setTelemetry({ speedBps: bps });
+    },
+    setDeckTelemetry: (payload) => {
+      if (window.VDMWebGL3D) window.VDMWebGL3D.setTelemetry(payload);
+    },
+    setDeckAnalyzing: (flag) => {
+      if (window.VDMWebGL3D) window.VDMWebGL3D.setAnalyzing(flag);
+    },
+    setDeckTab: (tabName) => {
+      if (window.VDMWebGL3D) window.VDMWebGL3D.setTab(tabName);
+    },
+    pulseDeckComplete: () => {
+      if (window.VDMWebGL3D) window.VDMWebGL3D.pulseComplete();
+    },
     triggerCompletionBurst: burst.trigger,
     refreshRecentUrls: recentMenu.refresh,
     closeRecentUrls: recentMenu.close,

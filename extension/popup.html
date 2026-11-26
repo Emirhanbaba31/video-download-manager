@@ -2,35 +2,67 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <title>VDM Video Download Manager</title>
+  <title>VDM — Spatial Studio</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="shell">
+  <div class="shell" id="shell">
+    <div class="aether-orb-bg" aria-hidden="true"></div>
     <header class="header">
       <div class="brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span class="brand-title">VDM</span>
+        <div class="brand-icon-3d">
+          <img src="icons/48.png" alt="VDM" width="28" height="28">
+        </div>
+        <div class="brand-meta">
+          <span class="brand-title">VDM</span>
+          <span class="brand-sub">Spatial Yakalayıcı</span>
+        </div>
       </div>
-      <div class="status-pill" id="status-pill">
-        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-        <span id="status-text">Kontrol ediliyor...</span>
+      <div class="header-right">
+        <div class="status-pill" id="status-pill">
+          <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+          <span id="status-text">Kontrol...</span>
+        </div>
       </div>
     </header>
 
     <div class="error-banner hidden" id="error-banner" role="alert"></div>
 
-    <button type="button" class="btn-page" id="download-page-btn">
-      Bu sayfayı VDM ile indir
-    </button>
+    <!-- 3D Interactive Page Capture Card -->
+    <div class="hero-card tilt-3d" id="page-hero">
+      <div class="hero-card-shine" aria-hidden="true"></div>
+      <div class="hero-page-info">
+        <span class="hero-domain" id="page-domain">Aktif Sekme</span>
+        <div class="hero-page-title" id="page-title">Sayfa algılanıyor...</div>
+      </div>
+      <button type="button" class="btn-page" id="download-page-btn">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 19h16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Bu Sayfayı VDM'ye Gönder</span>
+      </button>
+    </div>
 
     <section class="media-section">
       <div class="section-head">
-        <span class="section-title">Yakalanan Medya</span>
-        <span class="count-badge" id="media-count">0</span>
+        <div class="section-left">
+          <span class="section-title">Yakalanan Medya</span>
+          <span class="count-badge" id="media-count">0</span>
+        </div>
+        <button type="button" class="btn-send-all hidden" id="send-all-btn">Tümünü Gönder</button>
       </div>
       <div class="media-list" id="media-list"></div>
     </section>
+
+    <footer class="popup-footer">
+      <button type="button" class="surface-toggle" id="ext-surface-btn" title="Obsidyen / Porselen ortam değiştir">Obsidyen</button>
+      <div class="theme-dots" id="ext-theme-dots" role="group" aria-label="Eklenti teması">
+        <button type="button" class="t-dot active" data-ext-theme="mercury" style="--c:#e2e8f4" title="Sıvı Gümüş"></button>
+        <button type="button" class="t-dot" data-ext-theme="cobalt" style="--c:#5b9aff" title="Safir Cam"></button>
+        <button type="button" class="t-dot" data-ext-theme="rose" style="--c:#f472b6" title="Kuvars Gül"></button>
+        <button type="button" class="t-dot" data-ext-theme="solar" style="--c:#f5c26b" title="Şampanya"></button>
+        <button type="button" class="t-dot" data-ext-theme="jade" style="--c:#34d399" title="Silika Yeşim"></button>
+        <button type="button" class="t-dot" data-ext-theme="iris" style="--c:#a78bfa" title="Ametist"></button>
+      </div>
+    </footer>
   </div>
 
   <script src="popup.js"></script>

@@ -356,6 +356,34 @@ async function getCandidates(tabId) {
   };
 }
 
+function pickBestCandidate(candidates, referer) {
+  if (!Array.isArray(candidates) || !candidates.length) return null;
+  let pool = candidates;
+  if (isHttpUrl(referer)) {
+    const sameRef = candidates.filter((c) => c && c.referer === referer);
+    if (sameRef.length) pool = sameRef;
+  }
+  const score = (c) => {
+    if (!c || !isHttpUrl(c.url)) return -1;
+    let s = 0;
+    if (c.type === "HLS" || c.type === "DASH") s += 100;
+    else if (c.type === "Video") s += 50;
+    else if (c.type === "Ses") s += 10;
+    if (/master|playlist|index/i.test(c.url)) s += 20;
+    return s;
+  };
+  let best = null;
+  let bestScore = -1;
+  for (const c of pool) {
+    const sc = score(c);
+    if (sc >= bestScore) {
+      bestScore = sc;
+      best = c;
+    }
+  }
+  return best;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
 
@@ -379,7 +407,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         : sender.tab && typeof sender.tab.id === "number"
           ? sender.tab.id
           : null;
-    sendToVdm(msg.url, msg.referer, msg.title, tabId).then(sendResponse, () =>
+    (async () => {
+      let targetUrl = msg.url;
+      let targetReferer = msg.referer;
+      if (msg.preferCaptured && typeof tabId === "number" && tabId >= 0) {
+        const res = await getCandidates(tabId);
+        const best = pickBestCandidate(res.candidates, msg.referer);
+        if (best && isHttpUrl(best.url)) {
+          targetUrl = best.url;
+          if (isHttpUrl(best.referer)) {
+            targetReferer = best.referer;
+          }
+        }
+      }
+      return sendToVdm(targetUrl, targetReferer, msg.title, tabId);
+    })().then(sendResponse, () =>
       sendResponse({ ok: false, error: ERR_NOT_RUNNING })
     );
     return true;

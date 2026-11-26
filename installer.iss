@@ -1,5 +1,5 @@
 ; Build: build.ps1 (PyInstaller onedir -> dist\VDM, then ISCC this file)
-#define AppVersion "2.1.0"
+#define AppVersion "2.2.0"
 
 [Setup]
 AppId={{8C1F3A52-6E2B-4D7A-9B1E-5F0A2C7D4E91}
@@ -14,7 +14,7 @@ OutputBaseFilename=VDM-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\VDM.exe
+UninstallDisplayIcon={app}\vdm_prism.ico
 SetupIconFile=assets\vdm.ico
 ; VDM may be running in the tray during upgrade/uninstall
 CloseApplications=force
@@ -29,11 +29,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "dist\VDM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "assets\vdm.ico"; DestDir: "{app}"; DestName: "vdm_prism.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\VDM"; Filename: "{app}\VDM.exe"
+Name: "{group}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_prism.ico"
 Name: "{group}\{cm:UninstallProgram,VDM}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\VDM"; Filename: "{app}\VDM.exe"; Tasks: desktopicon
+Name: "{userdesktop}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_prism.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\VDM.exe"; Description: "{cm:LaunchProgram,VDM}"; Flags: nowait postinstall skipifsilent

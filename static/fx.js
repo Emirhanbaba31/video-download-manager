@@ -51,54 +51,208 @@
   };
 
   const ACCENT_THEMES = {
-    green: {
-      name: "Neon Yeşil",
-      neon: "#00ff88",
-      rgb: "0, 255, 136",
-      dim: "#18c973",
-      dimRgb: "24, 201, 115",
-      secondary: "#00e5ff",
-      secondaryRgb: "0, 229, 255",
-      onPrimary: "#021208",
+    mercury: {
+      name: "Sıvı Gümüş",
+      neon: "#e2e8f4",
+      rgb: "226, 232, 244",
+      dim: "#b8c4db",
+      dimRgb: "184, 196, 219",
+      secondary: "#7aa7ff",
+      secondaryRgb: "122, 167, 255",
+      onPrimary: "#06080d",
     },
-    cyan: {
-      name: "Cyan",
-      neon: "#00e5ff",
-      rgb: "0, 229, 255",
-      dim: "#0ea5e9",
-      dimRgb: "14, 165, 233",
-      secondary: "#00ff88",
-      secondaryRgb: "0, 255, 136",
-      onPrimary: "#021016",
+    cobalt: {
+      name: "Safir Cam",
+      neon: "#5b9aff",
+      rgb: "91, 154, 255",
+      dim: "#3b82f6",
+      dimRgb: "59, 130, 246",
+      secondary: "#a5c8ff",
+      secondaryRgb: "165, 200, 255",
+      onPrimary: "#050914",
     },
-    purple: {
-      name: "Mor",
-      neon: "#c084fc",
-      rgb: "192, 132, 252",
-      dim: "#9333ea",
-      dimRgb: "147, 51, 234",
-      secondary: "#00e5ff",
-      secondaryRgb: "0, 229, 255",
-      onPrimary: "#0d0418",
+    rose: {
+      name: "Kuvars Gül",
+      neon: "#f472b6",
+      rgb: "244, 114, 182",
+      dim: "#db2777",
+      dimRgb: "219, 39, 119",
+      secondary: "#fda4af",
+      secondaryRgb: "253, 164, 175",
+      onPrimary: "#180610",
     },
-    orange: {
-      name: "Turuncu",
-      neon: "#ff8a2b",
-      rgb: "255, 138, 43",
-      dim: "#ea580c",
-      dimRgb: "234, 88, 12",
-      secondary: "#fbbf24",
-      secondaryRgb: "251, 191, 36",
-      onPrimary: "#180a02",
+    solar: {
+      name: "Şampanya",
+      neon: "#f5c26b",
+      rgb: "245, 194, 107",
+      dim: "#d99b38",
+      dimRgb: "217, 155, 56",
+      secondary: "#fde68a",
+      secondaryRgb: "253, 230, 138",
+      onPrimary: "#140d04",
+    },
+    jade: {
+      name: "Silika Yeşim",
+      neon: "#34d399",
+      rgb: "52, 211, 153",
+      dim: "#10b981",
+      dimRgb: "16, 185, 129",
+      secondary: "#99f6e4",
+      secondaryRgb: "153, 246, 228",
+      onPrimary: "#041c13",
+    },
+    iris: {
+      name: "Ametist",
+      neon: "#a78bfa",
+      rgb: "167, 139, 250",
+      dim: "#7c3aed",
+      dimRgb: "124, 58, 237",
+      secondary: "#c4b5fd",
+      secondaryRgb: "196, 181, 253",
+      onPrimary: "#0c071c",
     },
   };
+
+  const ACCENT_ALIASES = {
+    ruby: "rose",
+    amber: "solar",
+    emerald: "jade",
+    violet: "iris",
+    titanium: "mercury",
+    green: "jade",
+    cyan: "cobalt",
+    purple: "iris",
+    orange: "solar",
+    ember: "solar",
+    crimson: "rose",
+    aurora: "mercury",
+  };
+
+  const SURFACE_MOODS = {
+    obsidian: {
+      name: "Obsidyen",
+      isLight: false,
+      bg0: "#05060a",
+      bgDeep: "#030407",
+      bg1: "rgba(18, 20, 28, 0.56)",
+      bg1Solid: "#10121a",
+      bg2: "rgba(28, 32, 44, 0.58)",
+      bg2Solid: "#181c26",
+      bg3: "rgba(42, 48, 66, 0.62)",
+      titlebarBg: "#05060a",
+    },
+    porcelain: {
+      name: "Porselen",
+      isLight: true,
+      bg0: "#f3f5f9",
+      bgDeep: "#e9edf5",
+      bg1: "rgba(255, 255, 255, 0.66)",
+      bg1Solid: "#ffffff",
+      bg2: "rgba(255, 255, 255, 0.82)",
+      bg2Solid: "#f7f8fb",
+      bg3: "rgba(232, 236, 244, 0.9)",
+      titlebarBg: "#f3f5f9",
+    },
+    midnight: {
+      name: "Derin Gece",
+      isLight: false,
+      bg0: "#050814",
+      bgDeep: "#03050d",
+      bg1: "rgba(14, 21, 42, 0.56)",
+      bg1Solid: "#0d1428",
+      bg2: "rgba(22, 32, 62, 0.58)",
+      bg2Solid: "#141e3a",
+      bg3: "rgba(34, 48, 86, 0.64)",
+      titlebarBg: "#050814",
+    },
+  };
+
+  const SURFACE_ALIASES = {
+    carbon: "obsidian",
+    oled: "obsidian",
+    chalk: "porcelain",
+    slate: "midnight",
+  };
+
+  function hexToRgbTuple(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      switch (max) {
+        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: h = (b - r) / d + 2; break;
+        case b: h = (r - g) / d + 4; break;
+      }
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    const hue2rgb = (p, q, t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    let r, g, b;
+    if (s === 0) {
+      r = g = b = l;
+    } else {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+  }
+
+  function rgbToHex(r, g, b) {
+    return "#" + [r, g, b].map((x) => Math.max(0, Math.min(255, x)).toString(16).padStart(2, "0")).join("");
+  }
+
+  function resolveAccentTheme(accentKey, customHex) {
+    if (accentKey === "custom") {
+      const rgb = hexToRgbTuple(customHex) || [0, 255, 136];
+      const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+      const dimRgb = hslToRgb(h, Math.min(1, s * 0.92), Math.max(0.28, l * 0.72));
+      const secRgb = hslToRgb((h + 0.11) % 1, Math.min(1, Math.max(0.55, s)), Math.min(0.68, Math.max(0.5, l)));
+      const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+      return {
+        name: "Özel Renk",
+        neon: rgbToHex(rgb[0], rgb[1], rgb[2]),
+        rgb: rgb.join(", "),
+        dim: rgbToHex(dimRgb[0], dimRgb[1], dimRgb[2]),
+        dimRgb: dimRgb.join(", "),
+        secondary: rgbToHex(secRgb[0], secRgb[1], secRgb[2]),
+        secondaryRgb: secRgb.join(", "),
+        onPrimary: lum > 0.56 ? "#06090f" : "#f8fafc",
+      };
+    }
+    const normalized = ACCENT_ALIASES[accentKey] || accentKey;
+    return ACCENT_THEMES[normalized] || ACCENT_THEMES.mercury;
+  }
 
   const STORAGE_KEYS = {
     prefs: "vdm_download_prefs_v1",
     sound: "vdm_sound_enabled_v1",
     thumbs: "vdm_thumb_cache_v1",
     recentUrls: "vdm_recent_urls_v1",
-    appearance: "vdm_appearance_v1",
+    appearance: "vdm_appearance_v6",
     playbackPos: "vdm_playback_pos_v1",
     mediaDur: "vdm_media_dur_v1",
     onboarding: "vdm_onboarding_done_v1",
@@ -150,6 +304,14 @@
         raw.audio_format === "mp3" || raw.audio_format === "m4a" || raw.audio_format === "opus"
           ? raw.audio_format
           : undefined,
+      audio_bitrate:
+        raw.audio_bitrate === "128" || raw.audio_bitrate === "192" || raw.audio_bitrate === "256" || raw.audio_bitrate === "320"
+          ? raw.audio_bitrate
+          : undefined,
+      download_subtitles: typeof raw.download_subtitles === "boolean" ? raw.download_subtitles : undefined,
+      subtitle_langs: typeof raw.subtitle_langs === "string" ? raw.subtitle_langs : undefined,
+      embed_metadata: typeof raw.embed_metadata === "boolean" ? raw.embed_metadata : undefined,
+      embed_thumbnail: typeof raw.embed_thumbnail === "boolean" ? raw.embed_thumbnail : undefined,
     };
   }
 
@@ -161,15 +323,33 @@
   function getAppearancePrefs() {
     const raw = readStorage(STORAGE_KEYS.appearance, null);
     const base = {
-      accent: "green",
+      accent: "mercury",
+      customColor: "#7aa7ff",
+      surface: "obsidian",
+      backdrop: "minimal",
+      motion: "vivid",
       animations: true,
       compact: false,
       viewMode: "list",
     };
     if (!raw || typeof raw !== "object") return base;
+    const rawAccent = ACCENT_ALIASES[raw.accent] || raw.accent;
+    const validAccent = rawAccent === "custom" || ACCENT_THEMES[rawAccent] ? rawAccent : "mercury";
+    const normSurf = SURFACE_ALIASES[raw.surface] || raw.surface;
+    const validSurface = SURFACE_MOODS[normSurf] ? normSurf : "obsidian";
+    const validBackdrop = ["minimal", "aurora", "prism"].includes(raw.backdrop) ? raw.backdrop : "minimal";
+    const validMotion = ["vivid", "balanced", "off"].includes(raw.motion)
+      ? raw.motion
+      : raw.animations === false
+      ? "off"
+      : "vivid";
     return {
-      accent: ACCENT_THEMES[raw.accent] ? raw.accent : "green",
-      animations: raw.animations !== false,
+      accent: validAccent,
+      customColor: hexToRgbTuple(raw.customColor) ? raw.customColor : "#7aa7ff",
+      surface: validSurface,
+      backdrop: validBackdrop,
+      motion: validMotion,
+      animations: validMotion !== "off",
       compact: Boolean(raw.compact),
       viewMode: raw.viewMode === "grid" ? "grid" : "list",
     };
@@ -581,6 +761,8 @@
   window.VDMHelpers = {
     CATEGORY_META,
     ACCENT_THEMES,
+    SURFACE_MOODS,
+    resolveAccentTheme,
     PLAYABLE_VIDEO_EXTS,
     PLAYABLE_AUDIO_EXTS,
     PLAYABLE_MIME_MAP,

@@ -78,6 +78,14 @@
     btnQuit: document.getElementById("btn-quit"),
     urlCard: document.getElementById("url-card"),
     urlInput: document.getElementById("url-input"),
+    batchToggleBtn: document.getElementById("batch-toggle-btn"),
+    batchDrawer: document.getElementById("batch-drawer"),
+    batchCloseBtn: document.getElementById("batch-close-btn"),
+    batchUrlsInput: document.getElementById("batch-urls-input"),
+    batchModeSelect: document.getElementById("batch-mode-select"),
+    batchHeightSelect: document.getElementById("batch-height-select"),
+    batchSubsCheck: document.getElementById("batch-subs-check"),
+    batchSubmitBtn: document.getElementById("batch-submit-btn"),
     pasteBtn: document.getElementById("paste-btn"),
     analyzeBtn: document.getElementById("analyze-btn"),
     analyzeSpinner: document.getElementById("analyze-spinner"),
@@ -93,6 +101,10 @@
     previewUploader: document.getElementById("preview-uploader"),
     previewDuration: document.getElementById("preview-duration"),
     previewSite: document.getElementById("preview-site"),
+    previewViews: document.getElementById("preview-views"),
+    previewChapters: document.getElementById("preview-chapters"),
+    previewSubsBadge: document.getElementById("preview-subs-badge"),
+    previewLiveBadge: document.getElementById("preview-live-badge"),
     previewPlaylistBadge: document.getElementById("preview-playlist-badge"),
     previewResumableBadge: document.getElementById("preview-resumable-badge"),
     mediaOptionsWrap: document.getElementById("media-options-wrap"),
@@ -105,7 +117,17 @@
     videoHeightsBlock: document.getElementById("video-heights-block"),
     containerSelect: document.getElementById("container-select"),
     audioFormatSelect: document.getElementById("audio-format-select"),
+    audioBitrateSelect: document.getElementById("audio-bitrate-select"),
     heightChips: document.getElementById("height-chips"),
+    dlSubtitlesCheck: document.getElementById("dl-subtitles-check"),
+    dlSubtitleLangs: document.getElementById("dl-subtitle-langs"),
+    dlSubLangChips: document.getElementById("dl-sub-lang-chips"),
+    dlMetadataCheck: document.getElementById("dl-metadata-check"),
+    dlThumbCheck: document.getElementById("dl-thumb-check"),
+    dlClipStart: document.getElementById("dl-clip-start"),
+    dlClipEnd: document.getElementById("dl-clip-end"),
+    dlPlaylistItemsWrap: document.getElementById("dl-playlist-items-wrap"),
+    dlPlaylistItems: document.getElementById("dl-playlist-items"),
     playlistToggleWrap: document.getElementById("playlist-toggle-wrap"),
     playlistCheckbox: document.getElementById("playlist-checkbox"),
     scheduleCheckbox: document.getElementById("schedule-checkbox"),
@@ -380,6 +402,7 @@
     els.analyzeBtn.disabled = loading;
     els.urlInput.disabled = loading;
     if (els.urlCard) els.urlCard.classList.toggle("is-analyzing", loading);
+    if (window.VDMUI && window.VDMUI.setDeckAnalyzing) window.VDMUI.setDeckAnalyzing(loading);
     els.analyzeSpinner.classList.toggle("hidden", !loading);
     els.analyzeIcon.classList.toggle("hidden", loading);
     els.analyzeBtnText.textContent = loading ? "Analiz ediliyor..." : "Analiz Et";
@@ -416,7 +439,18 @@
     return best;
   }
 
-  function renderHeightChips(heights, filesizes, savedHeight) {
+  function parseTimeInput(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+    const parts = s.split(":").map(Number);
+    if (parts.some((n) => !isFinite(n) || n < 0)) return NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return NaN;
+  }
+
+  function renderHeightChips(heights, filesizes, savedHeight, fpsByHeight) {
     els.heightChips.replaceChildren();
     const cleanHeights = Array.isArray(heights) ? heights : [];
     const list = [null, ...cleanHeights];
@@ -443,6 +477,14 @@
         b.className = `chip-badge ${badge.cls}`;
         b.textContent = badge.text;
         top.appendChild(b);
+      }
+
+      const fps = h !== null && fpsByHeight ? fpsByHeight[String(h)] : null;
+      if (typeof fps === "number" && fps >= 48) {
+        const fb = document.createElement("span");
+        fb.className = "chip-badge badge-fps";
+        fb.textContent = `${fps}fps`;
+        top.appendChild(fb);
       }
 
       btn.appendChild(top);
@@ -472,6 +514,11 @@
     const prefs = H.loadDownloadPrefs();
     if (prefs.container) els.containerSelect.value = prefs.container;
     if (prefs.audio_format) els.audioFormatSelect.value = prefs.audio_format;
+    if (prefs.audio_bitrate && els.audioBitrateSelect) els.audioBitrateSelect.value = prefs.audio_bitrate;
+    if (typeof prefs.download_subtitles === "boolean" && els.dlSubtitlesCheck) els.dlSubtitlesCheck.checked = prefs.download_subtitles;
+    if (prefs.subtitle_langs && els.dlSubtitleLangs) els.dlSubtitleLangs.value = prefs.subtitle_langs;
+    if (typeof prefs.embed_metadata === "boolean" && els.dlMetadataCheck) els.dlMetadataCheck.checked = prefs.embed_metadata;
+    if (typeof prefs.embed_thumbnail === "boolean" && els.dlThumbCheck) els.dlThumbCheck.checked = prefs.embed_thumbnail;
     if (prefs.mode) setMode(prefs.mode, false);
     return prefs;
   }
@@ -479,6 +526,9 @@
   function renderPreview(info) {
     const isFile = info.kind === "file";
     els.scheduleCheckbox.checked = false;
+    if (els.dlClipStart) els.dlClipStart.value = "";
+    if (els.dlClipEnd) els.dlClipEnd.value = "";
+    if (els.dlPlaylistItems) els.dlPlaylistItems.value = "";
 
     if (isFile) {
       const fname = info.title || "dosya";
@@ -489,6 +539,10 @@
           : "Boyut bilinmiyor";
       els.previewDuration.textContent = info.content_type || "application/octet-stream";
       els.previewSite.textContent = "";
+      if (els.previewViews) els.previewViews.classList.add("hidden");
+      if (els.previewChapters) els.previewChapters.classList.add("hidden");
+      if (els.previewSubsBadge) els.previewSubsBadge.classList.add("hidden");
+      if (els.previewLiveBadge) els.previewLiveBadge.classList.add("hidden");
 
       els.previewThumb.removeAttribute("src");
       els.previewThumb.classList.add("hidden");
@@ -509,6 +563,56 @@
       els.previewUploader.textContent = info.uploader || "";
       els.previewDuration.textContent = H.formatDuration(info.duration);
       els.previewSite.textContent = info.extractor || "";
+
+      if (els.previewViews) {
+        if (typeof info.view_count === "number" && info.view_count > 0) {
+          els.previewViews.textContent = `${info.view_count.toLocaleString("tr-TR")} izlenme`;
+          els.previewViews.classList.remove("hidden");
+        } else {
+          els.previewViews.classList.add("hidden");
+        }
+      }
+      if (els.previewChapters) {
+        if (typeof info.chapters_count === "number" && info.chapters_count > 0) {
+          els.previewChapters.textContent = `${info.chapters_count} bölüm`;
+          els.previewChapters.classList.remove("hidden");
+        } else {
+          els.previewChapters.classList.add("hidden");
+        }
+      }
+      if (els.previewLiveBadge) {
+        els.previewLiveBadge.classList.toggle("hidden", !info.is_live);
+      }
+
+      const availSubs = Array.isArray(info.subtitles) ? info.subtitles : [];
+      if (els.previewSubsBadge) {
+        if (availSubs.length > 0) {
+          els.previewSubsBadge.textContent = `${availSubs.length} altyazı dili`;
+          els.previewSubsBadge.classList.remove("hidden");
+        } else {
+          els.previewSubsBadge.classList.add("hidden");
+        }
+      }
+      if (els.dlSubLangChips) {
+        els.dlSubLangChips.replaceChildren();
+        const topLangs = availSubs.slice(0, 8);
+        for (const lang of topLangs) {
+          const c = document.createElement("button");
+          c.type = "button";
+          c.className = "sub-lang-chip mono";
+          c.textContent = lang;
+          c.addEventListener("click", () => {
+            if (els.dlSubtitlesCheck) els.dlSubtitlesCheck.checked = true;
+            const cur = (els.dlSubtitleLangs ? els.dlSubtitleLangs.value : "")
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            if (!cur.includes(lang)) cur.push(lang);
+            if (els.dlSubtitleLangs) els.dlSubtitleLangs.value = cur.join(",");
+          });
+          els.dlSubLangChips.appendChild(c);
+        }
+      }
 
       els.previewFileIcon.classList.add("hidden");
       els.previewResumableBadge.classList.add("hidden");
@@ -532,13 +636,15 @@
         els.previewPlaylistBadge.classList.remove("hidden");
         els.playlistToggleWrap.classList.remove("hidden");
         els.playlistCheckbox.checked = true;
+        if (els.dlPlaylistItemsWrap) els.dlPlaylistItemsWrap.classList.remove("hidden");
       } else {
         els.previewPlaylistBadge.classList.add("hidden");
         els.playlistToggleWrap.classList.add("hidden");
         els.playlistCheckbox.checked = false;
+        if (els.dlPlaylistItemsWrap) els.dlPlaylistItemsWrap.classList.add("hidden");
       }
 
-      renderHeightChips(info.heights, info.filesizes, prefs.height);
+      renderHeightChips(info.heights, info.filesizes, prefs.height, info.fps_by_height);
       setMode(prefs.mode || state.mode, false);
     }
 
@@ -599,11 +705,32 @@
         schedule,
       };
     } else {
+      const audioBitrate = els.audioBitrateSelect ? els.audioBitrateSelect.value : "192";
+      const downloadSubtitles = Boolean(els.dlSubtitlesCheck && els.dlSubtitlesCheck.checked);
+      const subtitleLangs = (els.dlSubtitleLangs ? els.dlSubtitleLangs.value : "tr,en").trim() || "tr,en";
+      const embedMetadata = Boolean(els.dlMetadataCheck && els.dlMetadataCheck.checked);
+      const embedThumbnail = Boolean(els.dlThumbCheck && els.dlThumbCheck.checked);
+      const playlistItems = els.dlPlaylistItems ? els.dlPlaylistItems.value.trim() : "";
+
+      const clipStart = parseTimeInput(els.dlClipStart ? els.dlClipStart.value : "");
+      const clipEnd = parseTimeInput(els.dlClipEnd ? els.dlClipEnd.value : "");
+      if (clipStart !== null || clipEnd !== null) {
+        if (clipStart === null || clipEnd === null || isNaN(clipStart) || isNaN(clipEnd) || clipEnd <= clipStart) {
+          showToast("Kesit indirmek için geçerli Başlangıç ve Bitiş süresi girin (örn. 00:30 → 01:45).", "warning");
+          return;
+        }
+      }
+
       H.saveDownloadPrefs({
         mode: state.mode,
         height: state.selectedHeight,
         container: els.containerSelect.value,
         audio_format: els.audioFormatSelect.value,
+        audio_bitrate: audioBitrate,
+        download_subtitles: downloadSubtitles,
+        subtitle_langs: subtitleLangs,
+        embed_metadata: embedMetadata,
+        embed_thumbnail: embedThumbnail,
       });
       payload = {
         url: state.analyzedUrl,
@@ -613,9 +740,19 @@
         height: state.mode === "video" ? state.selectedHeight : null,
         container: els.containerSelect.value,
         audio_format: els.audioFormatSelect.value,
+        audio_bitrate: audioBitrate,
+        download_subtitles: downloadSubtitles,
+        subtitle_langs: subtitleLangs,
+        embed_metadata: embedMetadata,
+        embed_thumbnail: embedThumbnail,
         playlist: Boolean(state.info.is_playlist && els.playlistCheckbox.checked),
         schedule,
       };
+      if (playlistItems && payload.playlist) payload.playlist_items = playlistItems;
+      if (clipStart !== null && clipEnd !== null) {
+        payload.clip_start = clipStart;
+        payload.clip_end = clipEnd;
+      }
     }
     if (referer) {
       payload.referer = referer;
@@ -666,6 +803,9 @@
       }
       if (els.overallRingText) els.overallRingText.textContent = "0%";
       if (els.overallRingWrap) els.overallRingWrap.classList.remove("live");
+      if (window.VDMUI && window.VDMUI.setDeckTelemetry) {
+        window.VDMUI.setDeckTelemetry({ progressPct: 28, activeCount: 0 });
+      }
       return;
     }
 
@@ -683,6 +823,9 @@
     }
     if (els.overallRingText) els.overallRingText.textContent = `${overall}%`;
     if (els.overallRingWrap) els.overallRingWrap.classList.add("live");
+    if (window.VDMUI && window.VDMUI.setDeckTelemetry) {
+      window.VDMUI.setDeckTelemetry({ progressPct: overall, activeCount });
+    }
   }
 
   function updateCategoryCounts(jobs) {
@@ -733,6 +876,7 @@
     els.statQueued.textContent = String(queued);
     els.statSpeed.textContent = H.formatSpeed(totalSpeed);
     els.statSpeed.classList.toggle("live", totalSpeed > 0);
+    if (window.VDMUI && window.VDMUI.setLiveSpeed) window.VDMUI.setLiveSpeed(totalSpeed);
     els.statCompleted.textContent = String(completed);
     els.tabDownloadsCount.textContent = String(jobs.length);
 
@@ -1534,6 +1678,7 @@
 
     if (newlyFinishedIds && newlyFinishedIds.size > 0 && window.VDMUI) {
       window.VDMUI.triggerCompletionBurst(burstTarget);
+      if (window.VDMUI.pulseDeckComplete) window.VDMUI.pulseDeckComplete();
     }
 
     updateBulkBar();
@@ -2126,11 +2271,26 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     }
-    els.panelDownloads.classList.toggle("hidden", tab !== "downloads");
-    if (els.panelLibrary) els.panelLibrary.classList.toggle("hidden", tab !== "library");
-    els.panelBrowser.classList.toggle("hidden", tab !== "browser");
-    els.panelHistory.classList.toggle("hidden", tab !== "history");
-    els.panelSettings.classList.toggle("hidden", tab !== "settings");
+    const panels = {
+      downloads: els.panelDownloads,
+      library: els.panelLibrary,
+      browser: els.panelBrowser,
+      history: els.panelHistory,
+      settings: els.panelSettings,
+    };
+    for (const [key, panel] of Object.entries(panels)) {
+      if (!panel) continue;
+      const show = key === tab;
+      panel.classList.toggle("hidden", !show);
+      if (show) {
+        panel.classList.remove("tab-enter");
+        void panel.offsetWidth;
+        panel.classList.add("tab-enter");
+      }
+    }
+    if (window.VDMUI && window.VDMUI.updateNavPill) {
+      requestAnimationFrame(() => window.VDMUI.updateNavPill());
+    }
   }
 
   function switchTab(tab) {
@@ -2138,6 +2298,8 @@
     const doSwitch = () => applyTabSwitch(tab);
     if (window.VDMUI) window.VDMUI.runViewTransition(doSwitch);
     else doSwitch();
+    if (window.VDMUI && window.VDMUI.setDeckTab) window.VDMUI.setDeckTab(tab);
+    document.body.dataset.tab = tab;
 
     if (tab === "history" || tab === "library") loadHistory();
     if (tab === "settings") loadSettings();
@@ -2498,6 +2660,55 @@
     els.browserUrlInput.value = chip.dataset.url;
     openInAppBrowser(chip.dataset.url);
   });
+
+  // Batch multi-URL download drawer
+  if (els.batchToggleBtn && els.batchDrawer) {
+    const toggleBatch = (force) => {
+      const open = typeof force === "boolean" ? force : els.batchDrawer.classList.contains("hidden");
+      els.batchDrawer.classList.toggle("hidden", !open);
+      els.batchToggleBtn.setAttribute("aria-expanded", String(open));
+      if (open && els.batchUrlsInput) els.batchUrlsInput.focus();
+    };
+    els.batchToggleBtn.addEventListener("click", () => toggleBatch());
+    if (els.batchCloseBtn) els.batchCloseBtn.addEventListener("click", () => toggleBatch(false));
+    if (els.batchSubmitBtn) {
+      els.batchSubmitBtn.addEventListener("click", async () => {
+        const raw = (els.batchUrlsInput ? els.batchUrlsInput.value : "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (raw.length === 0) {
+          showToast("En az bir bağlantı yapıştırın.", "warning");
+          return;
+        }
+        const mode = els.batchModeSelect ? els.batchModeSelect.value : "video";
+        const hVal = els.batchHeightSelect ? els.batchHeightSelect.value : "";
+        els.batchSubmitBtn.disabled = true;
+        try {
+          const res = await apiRequest("/api/download-batch", {
+            method: "POST",
+            body: {
+              urls: raw,
+              mode,
+              height: mode === "video" && hVal ? parseInt(hVal, 10) : null,
+              container: "mp4",
+              audio_format: "mp3",
+              audio_bitrate: "320",
+              download_subtitles: Boolean(els.batchSubsCheck && els.batchSubsCheck.checked),
+              subtitle_langs: "tr,en",
+              embed_metadata: true,
+            },
+          });
+          showToast(`${res.count || raw.length} bağlantı kuyruğa eklendi.`, "success");
+          if (els.batchUrlsInput) els.batchUrlsInput.value = "";
+          toggleBatch(false);
+          switchTab("downloads");
+          pollJobs();
+        } catch (err) {
+          showToast(err.message || "Toplu indirme başlatılamadı.", "error");
+        } finally {
+          els.batchSubmitBtn.disabled = false;
+        }
+      });
+    }
+  }
 
   // Init Player & UI modules
   if (window.VDMPlayer) {

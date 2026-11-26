@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VDM // Video Download Manager</title>
-  <link rel="stylesheet" href="/style.css">
+  <title>VDM — Spatial 3D Studio</title>
+  <link rel="stylesheet" href="/style.css?v=6">
 </head>
-<body>
+<body data-tab="downloads">
   <!-- Inline SVG icon sprite -->
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
     <defs>
@@ -191,20 +191,85 @@
     <symbol id="ic-sparkles" viewBox="0 0 24 24">
       <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
     </symbol>
+    <symbol id="ic-sliders" viewBox="0 0 24 24">
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+    <symbol id="ic-palette" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <circle cx="9" cy="10" r="1.2" fill="currentColor" />
+      <circle cx="14.5" cy="9" r="1.2" fill="currentColor" />
+      <circle cx="16" cy="14" r="1.2" fill="currentColor" />
+      <circle cx="10.5" cy="15.5" r="1.2" fill="currentColor" />
+    </symbol>
+    <symbol id="ic-subtitles" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <path d="M7 13h4M13 13h4M7 16h7M16 16h1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+    <symbol id="ic-bookmark" viewBox="0 0 24 24">
+      <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-4-6 4V4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-camera" viewBox="0 0 24 24">
+      <path d="M4 8a2 2 0 0 1 2-2h2.2l1.4-2h4.8l1.4 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+      <circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+    </symbol>
+    <symbol id="ic-scissors" viewBox="0 0 24 24">
+      <circle cx="6" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <circle cx="6" cy="18" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <path d="M8.2 7.8L20 19M8.2 16.2L20 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+    <symbol id="ic-shuffle" viewBox="0 0 24 24">
+      <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-moon" viewBox="0 0 24 24">
+      <path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <path d="M12 10.5v6M12 7.5h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+    </symbol>
+    <symbol id="ic-rotate" viewBox="0 0 24 24">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-flip" viewBox="0 0 24 24">
+      <path d="M12 3v18M8 7L3 12l5 5V7zM16 7l5 5-5 5V7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-keyboard" viewBox="0 0 24 24">
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <path d="M6 10h1.5M10 10h1.5M14 10h1.5M17.5 10h.5M7 14h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+    <symbol id="ic-mini" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" />
+    </symbol>
+    <symbol id="ic-upload" viewBox="0 0 24 24">
+      <path d="M12 15V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 19h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-step-back" viewBox="0 0 24 24">
+      <path d="M7 6v12M17 6l-7 6 7 6V6z" fill="currentColor" />
+    </symbol>
+    <symbol id="ic-step-fwd" viewBox="0 0 24 24">
+      <path d="M17 6v12M7 6l7 6-7 6V6z" fill="currentColor" />
+    </symbol>
+    <symbol id="ic-waveform" viewBox="0 0 24 24">
+      <path d="M3 12h2l2-6 3 12 3-9 2.5 5 1.5-2h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="ic-glow" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+      <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    </symbol>
   </svg>
 
-  <!-- Ambient Canvas Aurora + Grain Overlay -->
-  <div class="ambient-bg" aria-hidden="true">
+  <!-- Full-Viewport Real-Time WebGL 3D Refractive Liquid-Glass Canvas -->
+  <canvas id="webgl-3d-canvas" class="webgl-3d-canvas" aria-hidden="true"></canvas>
+  <div class="ambient-bg hidden" aria-hidden="true">
     <canvas id="ambient-canvas" class="ambient-canvas"></canvas>
-    <div class="ambient-grid"></div>
-    <div class="ambient-grain"></div>
   </div>
   <canvas id="fx-burst-canvas" class="fx-burst-canvas" aria-hidden="true"></canvas>
 
   <!-- Drag and Drop Overlay -->
   <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
     <div class="drop-overlay-inner">
-      <svg class="drop-icon" viewBox="0 0 32 32" width="52" height="52"><use href="#ic-logo" /></svg>
+      <img src="/logo.png" alt="VDM" class="drop-logo-3d" width="60" height="60">
       <div class="drop-title">Bağlantıyı buraya bırakın</div>
       <div class="drop-sub mono">Otomatik olarak analiz edilecek</div>
     </div>
@@ -213,26 +278,54 @@
   <!-- Screen Reader Live Region -->
   <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
-  <div class="app-layout">
-    <!-- Left Sidebar (icon rail <900px, bottom bar <=600px) -->
-    <aside class="sidebar" id="sidebar" aria-label="Ana gezinme">
-      <div class="sidebar-brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="32" height="32"><use href="#ic-logo" /></svg>
+  <div class="app-layout aether-layout">
+    <!-- Frameless Floating Corner Header (Zero Bar, Zero Box) -->
+    <header class="aether-topbar" aria-label="Üst durum">
+      <div class="aether-brand">
+        <div class="brand-logo brand-logo-3d" aria-hidden="true">
+          <img src="/logo.png" alt="" width="28" height="28">
         </div>
-        <div class="brand-text">
-          <span class="brand-name mono">VDM</span>
-          <span class="brand-tagline mono">CONTROL // v2</span>
-        </div>
+        <span class="brand-name">VDM</span>
       </div>
 
-      <button type="button" class="cmd-trigger-btn" id="cmd-palette-trigger" title="Komut paleti (Ctrl+K)" aria-label="Komut paletini aç">
-        <svg class="icon" aria-hidden="true"><use href="#ic-command" /></svg>
-        <span class="cmd-trigger-label">Komut Paleti</span>
-        <kbd class="mono">Ctrl+K</kbd>
-      </button>
+      <!-- Quiet Whisper Inline Telemetry (No Boxes) -->
+      <div class="aether-whisper-stats" aria-label="Canlı durum özeti">
+        <div class="whisper-speed">
+          <div class="progress-ring-wrap" id="overall-ring-wrap" title="Aktif indirme ilerlemesi" aria-label="Genel aktif ilerleme">
+            <svg class="progress-ring" viewBox="0 0 44 44" width="28" height="28" aria-hidden="true">
+              <circle class="ring-track" cx="22" cy="22" r="18" />
+              <circle class="ring-fill" id="overall-ring-circle" cx="22" cy="22" r="18" />
+            </svg>
+            <span class="ring-value mono" id="overall-ring-text">0%</span>
+          </div>
+          <span class="whisper-speed-val mono" id="stat-speed">0 B/s</span>
+          <div class="speed-spark-wrap whisper-spark" id="total-speed-spark-wrap" aria-hidden="true"></div>
+        </div>
 
-      <nav class="sidebar-nav" role="tablist" aria-label="Bölümler">
+        <span class="whisper-dot" aria-hidden="true"></span>
+        <span class="whisper-kv"><span class="mono" id="stat-active">0</span> aktif</span>
+        <span class="whisper-kv"><span class="mono" id="stat-queued">0</span> sırada</span>
+        <span class="whisper-kv"><span class="mono" id="stat-completed">0</span> biten</span>
+        <span class="whisper-kv whisper-hide-sm" id="today-stats-chip"><span class="mono" id="stat-today">0 • 0 B</span></span>
+
+        <div class="whisper-disk hidden" id="disk-widget" title="İndirme klasörü disk alanı">
+          <svg class="icon" aria-hidden="true"><use href="#ic-disk" /></svg>
+          <span class="mono" id="disk-free-text">--</span>
+          <div class="disk-bar-track whisper-disk-track">
+            <div class="disk-bar-fill" id="disk-bar-fill"></div>
+          </div>
+        </div>
+
+        <button type="button" class="btn-icon aether-quit-btn" id="btn-quit" title="Uygulamayı kapat" aria-label="Uygulamayı kapat">
+          <svg class="icon" aria-hidden="true"><use href="#ic-power" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- VisionOS Floating Bottom Spatial Dock -->
+    <div class="spatial-bottom-dock" id="sidebar" aria-label="Ana gezinme">
+      <nav class="dock-nav" id="sidebar-nav" role="tablist" aria-label="Bölümler">
+        <div class="nav-active-pill" id="nav-active-pill" aria-hidden="true"></div>
         <button type="button" class="nav-item tab-btn active" data-tab="downloads" role="tab" aria-selected="true" aria-controls="panel-downloads" title="İndirmeler">
           <svg class="icon" aria-hidden="true"><use href="#ic-download" /></svg>
           <span class="nav-label">İndirmeler</span>
@@ -258,58 +351,69 @@
         </button>
       </nav>
 
-      <div class="sidebar-section" aria-label="Kategoriler">
-        <div class="sidebar-section-title mono">KATEGORİLER</div>
-        <div class="category-list" id="category-list">
-          <button type="button" class="cat-item active" data-category="all" aria-pressed="true" title="Tümü">
-            <svg class="icon" aria-hidden="true"><use href="#ic-grid" /></svg>
-            <span class="cat-label">Tümü</span>
-            <span class="cat-count mono" data-cat-count="all">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="video" aria-pressed="false" title="Video">
-            <svg class="icon" aria-hidden="true"><use href="#ic-film" /></svg>
-            <span class="cat-label">Video</span>
-            <span class="cat-count mono" data-cat-count="video">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="audio" aria-pressed="false" title="Ses">
-            <svg class="icon" aria-hidden="true"><use href="#ic-music" /></svg>
-            <span class="cat-label">Ses</span>
-            <span class="cat-count mono" data-cat-count="audio">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="documents" aria-pressed="false" title="Belgeler">
-            <svg class="icon" aria-hidden="true"><use href="#ic-doc" /></svg>
-            <span class="cat-label">Belgeler</span>
-            <span class="cat-count mono" data-cat-count="documents">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="programs" aria-pressed="false" title="Programlar">
-            <svg class="icon" aria-hidden="true"><use href="#ic-cpu" /></svg>
-            <span class="cat-label">Programlar</span>
-            <span class="cat-count mono" data-cat-count="programs">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="archives" aria-pressed="false" title="Arşivler">
-            <svg class="icon" aria-hidden="true"><use href="#ic-archive" /></svg>
-            <span class="cat-label">Arşivler</span>
-            <span class="cat-count mono" data-cat-count="archives">0</span>
-          </button>
-          <button type="button" class="cat-item" data-category="other" aria-pressed="false" title="Diğer">
-            <svg class="icon" aria-hidden="true"><use href="#ic-file" /></svg>
-            <span class="cat-label">Diğer</span>
-            <span class="cat-count mono" data-cat-count="other">0</span>
-          </button>
+      <div class="dock-sep" aria-hidden="true"></div>
+
+      <div class="dock-utilities">
+        <button type="button" class="dock-theme-pill" id="quick-theme-btn" aria-haspopup="true" aria-expanded="false" title="3D Materyal ve Sahne">
+          <span class="qt-orb" id="qt-orb" aria-hidden="true"></span>
+          <span class="qt-sub" id="qt-sub-label">Sıvı Gümüş</span>
+        </button>
+        <button type="button" class="dock-cmd-btn" id="cmd-palette-trigger" title="Komut paleti (Ctrl+K)" aria-label="Komut paletini aç">
+          <svg class="icon" aria-hidden="true"><use href="#ic-command" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Floating Quick 3D Material & Theme Popover (Above Bottom Dock) -->
+    <div id="quick-theme-popover" class="quick-theme-popover hidden" role="dialog" aria-label="3D Sahne ve Tema ayarları">
+      <div class="qtp-head">
+        <span>3D Materyal &amp; Sahne</span>
+        <button type="button" id="quick-theme-close" class="btn-icon btn-icon-xs" aria-label="Kapat">
+          <svg class="icon" aria-hidden="true"><use href="#ic-x" /></svg>
+        </button>
+      </div>
+      <div class="qtp-group">
+        <span class="qtp-label">Işık kırılma rengi</span>
+        <div class="qtp-dots">
+          <button type="button" class="qtp-dot" data-accent="mercury" style="--sw:#e2e8f4" title="Sıvı Gümüş"></button>
+          <button type="button" class="qtp-dot" data-accent="cobalt" style="--sw:#5b9aff" title="Safir Cam"></button>
+          <button type="button" class="qtp-dot" data-accent="rose" style="--sw:#f472b6" title="Kuvars Gül"></button>
+          <button type="button" class="qtp-dot" data-accent="solar" style="--sw:#f5c26b" title="Şampanya"></button>
+          <button type="button" class="qtp-dot" data-accent="jade" style="--sw:#34d399" title="Silika Yeşim"></button>
+          <button type="button" class="qtp-dot" data-accent="iris" style="--sw:#a78bfa" title="Ametist"></button>
+          <label class="qtp-custom-wrap" title="Özel renk seç">
+            <input type="color" id="quick-custom-color" value="#7aa7ff" aria-label="Özel tema rengi">
+            <span class="qtp-custom-ring">+</span>
+          </label>
         </div>
       </div>
-
-      <div class="sidebar-footer">
-        <div class="shortcut-hints mono" aria-hidden="true">
-          <span><kbd>Ctrl+K</kbd> Komut</span>
-          <span><kbd>Ctrl+V</kbd> Yapıştır</span>
-          <span><kbd>Ctrl+L</kbd> Adres</span>
-          <span><kbd>Ctrl+F</kbd> Ara</span>
+      <div class="qtp-group">
+        <span class="qtp-label">3D Heykel Formu</span>
+        <div class="qtp-pills">
+          <button type="button" class="qtp-pill" data-backdrop="minimal">Sıvı Cam</button>
+          <button type="button" class="qtp-pill" data-backdrop="prism">Torus</button>
+          <button type="button" class="qtp-pill" data-backdrop="aurora">Dalga</button>
         </div>
       </div>
-    </aside>
+      <div class="qtp-group">
+        <span class="qtp-label">Galeri Ortamı</span>
+        <div class="qtp-pills">
+          <button type="button" class="qtp-pill" data-surface="obsidian">Obsidyen</button>
+          <button type="button" class="qtp-pill" data-surface="porcelain">Porselen</button>
+          <button type="button" class="qtp-pill" data-surface="midnight">Gece</button>
+        </div>
+      </div>
+      <div class="qtp-group">
+        <span class="qtp-label">3D Hareket</span>
+        <div class="qtp-pills">
+          <button type="button" class="qtp-pill" data-motion="vivid">Akıcı 3D</button>
+          <button type="button" class="qtp-pill" data-motion="balanced">Sakin</button>
+          <button type="button" class="qtp-pill" data-motion="off">Sabit</button>
+        </div>
+      </div>
+    </div>
 
-    <!-- Main Workspace -->
+    <!-- Main Open Spatial Workspace -->
     <div class="workspace">
       <div id="shutdown-banner" class="shutdown-banner hidden" role="alert">
         <div class="shutdown-banner-left">
@@ -322,121 +426,105 @@
         </button>
       </div>
 
-      <!-- Telemetry Dashboard Header -->
-      <header class="topbar">
-        <div class="topbar-left">
-          <div class="topbar-mobile-brand">
-            <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#ic-logo" /></svg>
-            <span class="mono brand-name">VDM</span>
-          </div>
-
-          <div class="speed-hero" aria-label="Toplam indirme hızı">
-            <div class="progress-ring-wrap" id="overall-ring-wrap" title="Aktif indirme ilerlemesi" aria-label="Genel aktif ilerleme">
-              <svg class="progress-ring" viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
-                <circle class="ring-track" cx="22" cy="22" r="18" />
-                <circle class="ring-fill" id="overall-ring-circle" cx="22" cy="22" r="18" />
-              </svg>
-              <span class="ring-value mono" id="overall-ring-text">0%</span>
-            </div>
-            <div class="speed-hero-text">
-              <span class="speed-hero-label mono">TOPLAM HIZ</span>
-              <span class="speed-hero-value mono" id="stat-speed">0 B/s</span>
-            </div>
-            <div class="speed-spark-wrap" id="total-speed-spark-wrap" aria-hidden="true"></div>
-          </div>
-        </div>
-
-        <div class="topbar-telemetry">
-          <div class="telemetry-chip" id="today-stats-chip" title="Bugün tamamlanan indirmeler">
-            <span class="telemetry-label mono">BUGÜN</span>
-            <span class="telemetry-val mono" id="stat-today">0 • 0 B</span>
-          </div>
-
-          <div class="disk-widget hidden" id="disk-widget" title="İndirme klasörü disk alanı">
-            <div class="disk-top">
-              <svg class="icon" aria-hidden="true"><use href="#ic-disk" /></svg>
-              <span class="disk-label mono" id="disk-free-text">-- boş</span>
-            </div>
-            <div class="disk-bar-track">
-              <div class="disk-bar-fill" id="disk-bar-fill"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="stats-strip" aria-label="İndirme sayaçları">
-          <div class="stat-pill">
-            <span class="stat-dot stat-dot-active" aria-hidden="true"></span>
-            <span class="stat-label">Aktif</span>
-            <span class="stat-value mono" id="stat-active">0</span>
-          </div>
-          <div class="stat-pill">
-            <span class="stat-dot stat-dot-queued" aria-hidden="true"></span>
-            <span class="stat-label">Sırada</span>
-            <span class="stat-value mono" id="stat-queued">0</span>
-          </div>
-          <div class="stat-pill">
-            <span class="stat-dot stat-dot-done" aria-hidden="true"></span>
-            <span class="stat-label">Tamamlanan</span>
-            <span class="stat-value mono" id="stat-completed">0</span>
-          </div>
-          <button type="button" class="btn btn-danger-ghost btn-sm btn-quit" id="btn-quit" title="Uygulamayı kapat" aria-label="Uygulamayı kapat">
-            <svg class="icon" aria-hidden="true"><use href="#ic-power" /></svg>
-            <span class="btn-quit-label">Kapat</span>
-          </button>
-        </div>
-      </header>
-
-      <main class="main-content">
+      <main class="main-content aether-main">
         <h1 class="sr-only">VDM Video Download Manager</h1>
 
-        <!-- Hero Command URL Bar with Animated Conic Border & Recent Links -->
-        <section class="card url-card" id="url-card" aria-label="Bağlantı komut çubuğu">
-          <div class="url-card-inner">
-            <div class="url-row">
-              <div class="url-input-wrap">
-                <svg class="url-prefix-icon" aria-hidden="true"><use href="#ic-link" /></svg>
-                <input
-                  type="url"
-                  id="url-input"
-                  class="text-input url-input"
-                  placeholder="Video, oynatma listesi veya dosya bağlantısı yapıştırın (https://...)"
-                  aria-label="İndirilecek bağlantı adresi"
-                  autocomplete="off"
-                  spellcheck="false"
-                >
-                <button
-                  type="button"
-                  id="recent-urls-btn"
-                  class="url-recent-btn"
-                  title="Son bağlantılar"
-                  aria-label="Son analiz edilen bağlantılar"
-                  aria-haspopup="true"
-                  aria-expanded="false"
-                >
-                  <svg class="icon" aria-hidden="true"><use href="#ic-chevron-down" /></svg>
-                </button>
-                <kbd class="url-kbd mono" aria-hidden="true">Ctrl+L</kbd>
-              </div>
-              <div class="url-actions">
-                <button type="button" id="paste-btn" class="btn btn-secondary" title="Panodan yapıştır" aria-label="Panodan yapıştır">
-                  <svg class="icon" aria-hidden="true"><use href="#ic-paste" /></svg>
-                  <span>Yapıştır</span>
-                </button>
-                <button type="button" id="analyze-btn" class="btn btn-primary" aria-label="Bağlantıyı analiz et">
-                  <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
-                  <svg class="icon" id="analyze-icon" aria-hidden="true"><use href="#ic-scan" /></svg>
-                  <span id="analyze-btn-text">Analiz Et</span>
-                </button>
-              </div>
+        <!-- Open Interactive 3D WebGL Sculpture Stage + Floating Liquid-Glass Omnibar -->
+        <section class="aether-hero" aria-label="3D Sahne ve Bağlantı Girişi">
+          <div class="stage-3d-handle" id="stage-3d-handle" title="3D heykeli 360° döndürmek için sürükleyin veya çift tıklayın">
+            <div class="stage-3d-controls">
+              <button type="button" class="shape-chip active" data-shape-pick="minimal" aria-pressed="true">Sıvı Cam</button>
+              <button type="button" class="shape-chip" data-shape-pick="prism" aria-pressed="false">Torus Kristal</button>
+              <button type="button" class="shape-chip" data-shape-pick="aurora" aria-pressed="false">Akışkan Dalga</button>
             </div>
+            <span class="stage-3d-hint">360° döndürmek için sürükle</span>
+          </div>
 
-            <!-- Recent Links Dropdown -->
-            <div id="recent-urls-menu" class="recent-urls-menu hidden" role="menu" aria-label="Son bağlantılar">
-              <div class="recent-menu-head">
-                <span class="mono">SON BAĞLANTILAR</span>
-                <button type="button" id="recent-urls-clear" class="recent-clear-btn mono">Temizle</button>
+          <!-- Single Sculptural Floating Liquid-Glass Omnibar (Zero Outer Box) -->
+          <div class="url-card aether-omnibar" id="url-card" aria-label="Bağlantı komut çubuğu">
+            <div class="url-card-inner">
+              <div class="url-row">
+                <div class="url-input-wrap">
+                  <svg class="url-prefix-icon" aria-hidden="true"><use href="#ic-link" /></svg>
+                  <input
+                    type="url"
+                    id="url-input"
+                    class="text-input url-input"
+                    placeholder="Video, oynatma listesi veya dosya bağlantısı yapıştır..."
+                    aria-label="İndirilecek bağlantı adresi"
+                    autocomplete="off"
+                    spellcheck="false"
+                  >
+                  <button
+                    type="button"
+                    id="recent-urls-btn"
+                    class="url-recent-btn"
+                    title="Son bağlantılar"
+                    aria-label="Son analiz edilen bağlantılar"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#ic-chevron-down" /></svg>
+                  </button>
+                  <kbd class="url-kbd mono" aria-hidden="true">Ctrl+L</kbd>
+                </div>
+                <div class="url-actions">
+                  <button type="button" id="batch-toggle-btn" class="btn btn-ghost omni-ghost" title="Birden fazla bağlantıyı toplu indir" aria-expanded="false">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-playlist" /></svg>
+                    <span>Toplu</span>
+                  </button>
+                  <button type="button" id="paste-btn" class="btn btn-secondary omni-sec" title="Panodan yapıştır" aria-label="Panodan yapıştır">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-paste" /></svg>
+                    <span>Yapıştır</span>
+                  </button>
+                  <button type="button" id="analyze-btn" class="btn btn-primary omni-cta" aria-label="Bağlantıyı analiz et">
+                    <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
+                    <svg class="icon" id="analyze-icon" aria-hidden="true"><use href="#ic-scan" /></svg>
+                    <span id="analyze-btn-text">Analiz Et</span>
+                  </button>
+                </div>
               </div>
-              <div id="recent-urls-list" class="recent-urls-list"></div>
+
+              <!-- Batch Multi-URL Drawer -->
+              <div id="batch-drawer" class="batch-drawer hidden">
+                <div class="batch-head">
+                  <span>Toplu indirme — her satıra bir bağlantı (en fazla 25)</span>
+                  <button type="button" id="batch-close-btn" class="btn-icon btn-icon-xs" aria-label="Toplu indirmeyi kapat">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-x" /></svg>
+                  </button>
+                </div>
+                <textarea id="batch-urls-input" class="text-input batch-textarea mono" rows="4" placeholder="https://youtube.com/watch?v=...&#10;https://vimeo.com/..." spellcheck="false"></textarea>
+                <div class="batch-controls">
+                  <select id="batch-mode-select" class="select-input mono batch-sel" aria-label="Toplu mod">
+                    <option value="video">Video (MP4)</option>
+                    <option value="audio">Sadece Ses (MP3 320k)</option>
+                  </select>
+                  <select id="batch-height-select" class="select-input mono batch-sel" aria-label="Toplu kalite">
+                    <option value="">En İyi Kalite</option>
+                    <option value="2160">4K (2160p)</option>
+                    <option value="1440">2K (1440p)</option>
+                    <option value="1080">Full HD (1080p)</option>
+                    <option value="720">HD (720p)</option>
+                  </select>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="batch-subs-check">
+                    <span>Altyazı (TR/EN)</span>
+                  </label>
+                  <button type="button" id="batch-submit-btn" class="btn btn-primary btn-sm">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-download" /></svg>
+                    <span>Tümünü kuyruğa ekle</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Recent Links Dropdown -->
+              <div id="recent-urls-menu" class="recent-urls-menu hidden" role="menu" aria-label="Son bağlantılar">
+                <div class="recent-menu-head">
+                  <span>Son bağlantılar</span>
+                  <button type="button" id="recent-urls-clear" class="recent-clear-btn">Temizle</button>
+                </div>
+                <div id="recent-urls-list" class="recent-urls-list"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -490,6 +578,10 @@
                 <span class="meta-chip" id="preview-uploader"></span>
                 <span class="meta-chip mono" id="preview-duration"></span>
                 <span class="meta-chip mono" id="preview-site"></span>
+                <span class="meta-chip mono hidden" id="preview-views"></span>
+                <span class="meta-chip mono hidden" id="preview-chapters"></span>
+                <span class="meta-chip badge-playlist hidden" id="preview-subs-badge"></span>
+                <span class="meta-chip badge-live hidden" id="preview-live-badge">CANLI</span>
                 <span class="meta-chip badge-playlist hidden" id="preview-playlist-badge"></span>
                 <span class="meta-chip badge-playlist hidden" id="preview-resumable-badge">Devam ettirilebilir</span>
               </div>
@@ -522,12 +614,20 @@
               </div>
 
               <div class="option-block hidden" id="audio-format-block">
-                <label class="option-label" for="audio-format-select">Ses Formatı</label>
-                <select id="audio-format-select" class="select-input mono">
-                  <option value="mp3">MP3</option>
-                  <option value="m4a">M4A</option>
-                  <option value="opus">OPUS</option>
-                </select>
+                <label class="option-label" for="audio-format-select">Ses Formatı &amp; Bit Hızı</label>
+                <div class="audio-opts-pair">
+                  <select id="audio-format-select" class="select-input mono">
+                    <option value="mp3">MP3</option>
+                    <option value="m4a">M4A</option>
+                    <option value="opus">OPUS</option>
+                  </select>
+                  <select id="audio-bitrate-select" class="select-input mono" aria-label="Ses bit hızı">
+                    <option value="320">320k</option>
+                    <option value="256">256k</option>
+                    <option value="192" selected>192k</option>
+                    <option value="128">128k</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -535,6 +635,47 @@
               <label class="option-label">Çözünürlük</label>
               <div class="chips-wrap" id="height-chips" role="group" aria-label="Çözünürlük seçimi"></div>
             </div>
+
+            <!-- Advanced Download Options (Subtitles, Metadata, Thumbnail, Clip Range, Playlist Items) -->
+            <details class="adv-dl-details" id="adv-dl-details">
+              <summary class="adv-dl-summary">
+                <svg class="icon" aria-hidden="true"><use href="#ic-sliders" /></svg>
+                <span>Gelişmiş İndirme Seçenekleri</span>
+                <span class="adv-dl-hint mono">Altyazı · Kesit · Metadata · Kapak</span>
+              </summary>
+              <div class="adv-dl-grid">
+                <div class="adv-dl-cell">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="dl-subtitles-check">
+                    <span>Altyazı indir (.vtt/.srt)</span>
+                  </label>
+                  <input type="text" id="dl-subtitle-langs" class="text-input mono adv-input" value="tr,en" placeholder="tr,en" aria-label="Altyazı dilleri">
+                  <div class="adv-sub-chips" id="dl-sub-lang-chips"></div>
+                </div>
+                <div class="adv-dl-cell">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="dl-metadata-check" checked>
+                    <span>Metadata &amp; bölüm bilgisi göm</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="dl-thumb-check">
+                    <span>Kapak görselini dosyaya göm</span>
+                  </label>
+                </div>
+                <div class="adv-dl-cell">
+                  <span class="option-label">Kesit İndir (Başlangıç → Bitiş)</span>
+                  <div class="adv-range-pair">
+                    <input type="text" id="dl-clip-start" class="text-input mono adv-input" placeholder="00:00" aria-label="Kesit başlangıç">
+                    <span class="mono" style="color:var(--text-2)">→</span>
+                    <input type="text" id="dl-clip-end" class="text-input mono adv-input" placeholder="01:30" aria-label="Kesit bitiş">
+                  </div>
+                </div>
+                <div class="adv-dl-cell hidden" id="dl-playlist-items-wrap">
+                  <span class="option-label">Liste Aralığı (örn. 1-5, 8)</span>
+                  <input type="text" id="dl-playlist-items" class="text-input mono adv-input" placeholder="Tümü (boş bırakın)" aria-label="Oynatma listesi aralığı">
+                </div>
+              </div>
+            </details>
           </div>
 
           <div class="option-block hidden" id="file-filename-block">
@@ -562,15 +703,45 @@
 
         <!-- Panel: Downloads -->
         <section class="tab-panel" id="panel-downloads" role="tabpanel" aria-label="İndirmeler">
-          <div class="mobile-categories" id="mobile-categories" aria-label="Kategori filtreleri">
-            <button type="button" class="mcat-chip active" data-category="all">Tümü <span class="mono" data-cat-count="all">0</span></button>
-            <button type="button" class="mcat-chip" data-category="video">Video <span class="mono" data-cat-count="video">0</span></button>
-            <button type="button" class="mcat-chip" data-category="audio">Ses <span class="mono" data-cat-count="audio">0</span></button>
-            <button type="button" class="mcat-chip" data-category="documents">Belgeler <span class="mono" data-cat-count="documents">0</span></button>
-            <button type="button" class="mcat-chip" data-category="programs">Programlar <span class="mono" data-cat-count="programs">0</span></button>
-            <button type="button" class="mcat-chip" data-category="archives">Arşivler <span class="mono" data-cat-count="archives">0</span></button>
-            <button type="button" class="mcat-chip" data-category="other">Diğer <span class="mono" data-cat-count="other">0</span></button>
+          <!-- Horizontal Floating Category Rail -->
+          <div class="category-rail" id="category-list" aria-label="Kategori filtreleri">
+            <button type="button" class="cat-item active" data-category="all" aria-pressed="true" title="Tümü">
+              <svg class="icon" aria-hidden="true"><use href="#ic-grid" /></svg>
+              <span class="cat-label">Tümü</span>
+              <span class="cat-count mono" data-cat-count="all">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="video" aria-pressed="false" title="Video">
+              <svg class="icon" aria-hidden="true"><use href="#ic-film" /></svg>
+              <span class="cat-label">Video</span>
+              <span class="cat-count mono" data-cat-count="video">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="audio" aria-pressed="false" title="Ses">
+              <svg class="icon" aria-hidden="true"><use href="#ic-music" /></svg>
+              <span class="cat-label">Ses</span>
+              <span class="cat-count mono" data-cat-count="audio">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="documents" aria-pressed="false" title="Belgeler">
+              <svg class="icon" aria-hidden="true"><use href="#ic-doc" /></svg>
+              <span class="cat-label">Belgeler</span>
+              <span class="cat-count mono" data-cat-count="documents">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="programs" aria-pressed="false" title="Programlar">
+              <svg class="icon" aria-hidden="true"><use href="#ic-cpu" /></svg>
+              <span class="cat-label">Programlar</span>
+              <span class="cat-count mono" data-cat-count="programs">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="archives" aria-pressed="false" title="Arşivler">
+              <svg class="icon" aria-hidden="true"><use href="#ic-archive" /></svg>
+              <span class="cat-label">Arşivler</span>
+              <span class="cat-count mono" data-cat-count="archives">0</span>
+            </button>
+            <button type="button" class="cat-item" data-category="other" aria-pressed="false" title="Diğer">
+              <svg class="icon" aria-hidden="true"><use href="#ic-file" /></svg>
+              <span class="cat-label">Diğer</span>
+              <span class="cat-count mono" data-cat-count="other">0</span>
+            </button>
           </div>
+          <div class="mobile-categories hidden" id="mobile-categories" aria-hidden="true"></div>
 
           <div class="panel-toolbar">
             <div class="toolbar-left">
@@ -651,9 +822,12 @@
           <div id="jobs-list" class="items-list view-list" role="list" aria-label="İndirme kuyruğu"></div>
         </section>
 
-        <!-- Panel: Media Library / Player -->
+        <!-- Panel: Media Library / PRISM DECK Studio -->
         <section class="tab-panel hidden" id="panel-library" role="tabpanel" aria-label="Oynatıcı ve Medya Kütüphanesi">
-          <div class="panel-toolbar">
+          <!-- Featured Theater Hero Stage -->
+          <div id="library-hero" class="library-hero" aria-label="Öne çıkan medya"></div>
+
+          <div class="panel-toolbar library-toolbar">
             <div class="toolbar-left">
               <div class="search-box">
                 <svg class="icon search-icon" aria-hidden="true"><use href="#ic-search" /></svg>
@@ -672,6 +846,20 @@
                 <button type="button" class="seg-btn" data-lib-filter="video" aria-pressed="false">Video</button>
                 <button type="button" class="seg-btn" data-lib-filter="audio" aria-pressed="false">Ses</button>
               </div>
+              <select id="library-sort" class="select-input sort-select mono" aria-label="Kütüphane sıralaması">
+                <option value="date-desc">En Yeni</option>
+                <option value="resume-first">İzleniyor</option>
+                <option value="name-asc">Ad (A-Z)</option>
+                <option value="size-desc">Boyut (Büyük)</option>
+                <option value="dur-desc">Süre (Uzun)</option>
+              </select>
+            </div>
+            <div class="toolbar-actions">
+              <input type="file" id="player-local-file-input" class="hidden" accept="video/*,audio/*,.mkv,.webm,.mp4,.mov,.mp3,.m4a,.opus,.flac,.wav,.ogg" multiple>
+              <button type="button" id="library-open-local-btn" class="btn btn-secondary btn-sm" title="Bilgisayardan yerel video veya ses aç">
+                <svg class="icon" aria-hidden="true"><use href="#ic-upload" /></svg>
+                <span>Dosya Aç</span>
+              </button>
             </div>
           </div>
           <div id="library-grid" class="library-grid" aria-label="Tamamlanan medya dosyaları"></div>
@@ -811,44 +999,75 @@
               </div>
             </div>
 
-            <!-- Group 2: Appearance (Client-side instant prefs) -->
+            <!-- Group 2: Appearance & 3D Theme Studio -->
             <div class="card settings-group-card">
               <div class="card-section-head">
                 <svg class="icon accent" aria-hidden="true"><use href="#ic-sparkles" /></svg>
-                <h2 class="section-heading">Görünüm</h2>
+                <h2 class="section-heading">Tema &amp; 3D Görünüm Stüdyosu</h2>
               </div>
 
               <div class="form-group">
-                <span class="option-label">Vurgu Rengi</span>
+                <span class="option-label">Işık kırılma rengi ve özel renk</span>
                 <div class="accent-swatches" role="group" aria-label="Vurgu rengi seçimi">
-                  <button type="button" class="accent-swatch active" data-accent="green" aria-pressed="true">
-                    <span class="swatch-dot" style="--sw:#00ff88"></span>
-                    <span>Neon Yeşil</span>
+                  <button type="button" class="accent-swatch active" data-accent="mercury" aria-pressed="true">
+                    <span class="swatch-dot" style="--sw:#e2e8f4"></span>
+                    <span>Sıvı Gümüş</span>
                   </button>
-                  <button type="button" class="accent-swatch" data-accent="cyan" aria-pressed="false">
-                    <span class="swatch-dot" style="--sw:#00e5ff"></span>
-                    <span>Cyan</span>
+                  <button type="button" class="accent-swatch" data-accent="cobalt" aria-pressed="false">
+                    <span class="swatch-dot" style="--sw:#5b9aff"></span>
+                    <span>Safir Cam</span>
                   </button>
-                  <button type="button" class="accent-swatch" data-accent="purple" aria-pressed="false">
-                    <span class="swatch-dot" style="--sw:#c084fc"></span>
-                    <span>Mor</span>
+                  <button type="button" class="accent-swatch" data-accent="rose" aria-pressed="false">
+                    <span class="swatch-dot" style="--sw:#f472b6"></span>
+                    <span>Kuvars Gül</span>
                   </button>
-                  <button type="button" class="accent-swatch" data-accent="orange" aria-pressed="false">
-                    <span class="swatch-dot" style="--sw:#ff8a2b"></span>
-                    <span>Turuncu</span>
+                  <button type="button" class="accent-swatch" data-accent="solar" aria-pressed="false">
+                    <span class="swatch-dot" style="--sw:#f5c26b"></span>
+                    <span>Şampanya</span>
                   </button>
+                  <button type="button" class="accent-swatch" data-accent="jade" aria-pressed="false">
+                    <span class="swatch-dot" style="--sw:#34d399"></span>
+                    <span>Silika Yeşim</span>
+                  </button>
+                  <button type="button" class="accent-swatch" data-accent="iris" aria-pressed="false">
+                    <span class="swatch-dot" style="--sw:#a78bfa"></span>
+                    <span>Ametist</span>
+                  </button>
+                </div>
+                <div class="custom-color-row">
+                  <label class="custom-color-label" for="setting-custom-color">
+                    <span>Özel ışık kırılma rengi</span>
+                    <span class="mono" id="setting-custom-hex">#7AA7FF</span>
+                  </label>
+                  <input type="color" id="setting-custom-color" class="custom-color-input" value="#7aa7ff" aria-label="Özel tema rengi">
                 </div>
               </div>
 
-              <div class="toggle-row">
-                <div class="toggle-info">
-                  <span class="toggle-title">Animasyonlar</span>
-                  <span class="toggle-desc">Aurora arka planı, geçişler ve tamamlanma efektleri</span>
+              <div class="form-group">
+                <span class="option-label">Galeri ortamı</span>
+                <div class="studio-seg-row" role="group" aria-label="Yüzey modu">
+                  <button type="button" class="studio-seg-btn active" data-surface="obsidian">Obsidyen</button>
+                  <button type="button" class="studio-seg-btn" data-surface="porcelain">Porselen</button>
+                  <button type="button" class="studio-seg-btn" data-surface="midnight">Derin Gece</button>
                 </div>
-                <label class="toggle-switch">
-                  <input type="checkbox" id="setting-animations" checked aria-label="Animasyonlar">
-                  <span class="toggle-track" aria-hidden="true"></span>
-                </label>
+              </div>
+
+              <div class="form-group">
+                <span class="option-label">WebGL 3D heykel formu</span>
+                <div class="studio-seg-row" role="group" aria-label="3D heykel formu">
+                  <button type="button" class="studio-seg-btn active" data-backdrop="minimal">Sıvı Cam</button>
+                  <button type="button" class="studio-seg-btn" data-backdrop="prism">Torus Kristal</button>
+                  <button type="button" class="studio-seg-btn" data-backdrop="aurora">Akışkan Dalga</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <span class="option-label">3D hareket</span>
+                <div class="studio-seg-row" role="group" aria-label="Animasyon seviyesi">
+                  <button type="button" class="studio-seg-btn active" data-motion="vivid">Akıcı 3D</button>
+                  <button type="button" class="studio-seg-btn" data-motion="balanced">Sakin</button>
+                  <button type="button" class="studio-seg-btn" data-motion="off">Sabit</button>
+                </div>
               </div>
 
               <div class="toggle-row">
@@ -986,19 +1205,37 @@
     </div>
   </div>
 
-  <!-- Built-in Cinematic Media Player Overlay -->
+  <!-- PRISM DECK // Comprehensive Cinema & Audio Studio Player -->
   <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Medya Oynatıcı">
     <div id="player-shell" class="player-shell">
-      <div class="player-topbar">
+      <!-- Floating Top Telemetry Strip -->
+      <div class="player-topbar" id="player-topbar">
         <div class="player-title-group">
           <span class="player-format-badge mono" id="player-format-badge">MP4</span>
+          <span class="player-tech-pill mono hidden" id="player-tech-pill"></span>
           <h2 class="player-title" id="player-title"></h2>
         </div>
         <div class="player-top-actions">
+          <span id="player-sleep-badge" class="player-status-chip mono hidden" title="Uyku zamanlayıcı aktif"></span>
+          <button type="button" id="player-ambilight-btn" class="player-icon-btn active" title="Sinema Ortam Işığı (G)" aria-label="Ortam ışığı" aria-pressed="true">
+            <svg class="icon" aria-hidden="true"><use href="#ic-glow" /></svg>
+          </button>
+          <button type="button" id="player-snapshot-btn" class="player-icon-btn" title="Kare Yakala / PNG (S)" aria-label="Ekran görüntüsü al">
+            <svg class="icon" aria-hidden="true"><use href="#ic-camera" /></svg>
+          </button>
+          <button type="button" id="player-info-btn" class="player-icon-btn" title="Teknik Künye HUD (D)" aria-label="Medya teknik bilgileri" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#ic-info" /></svg>
+          </button>
+          <button type="button" id="player-mini-btn" class="player-icon-btn" title="Mini Oynatıcı Modu (I)" aria-label="Mini oynatıcı">
+            <svg class="icon" aria-hidden="true"><use href="#ic-mini" /></svg>
+          </button>
+          <button type="button" id="player-keys-btn" class="player-icon-btn" title="Klavye Kısayolları (?)" aria-label="Klavye kısayolları">
+            <svg class="icon" aria-hidden="true"><use href="#ic-keyboard" /></svg>
+          </button>
           <button type="button" id="player-ext-btn" class="player-icon-btn" title="Varsayılan oynatıcıda aç" aria-label="Varsayılan oynatıcıda aç">
             <svg class="icon" aria-hidden="true"><use href="#ic-external" /></svg>
           </button>
-          <button type="button" id="player-playlist-btn" class="player-icon-btn" title="Oynatma listesi" aria-label="Oynatma listesini aç/kapat" aria-expanded="false">
+          <button type="button" id="player-playlist-btn" class="player-icon-btn" title="Stüdyo ve Medya Listesi (Q)" aria-label="Stüdyo panelini aç/kapat" aria-expanded="false">
             <svg class="icon" aria-hidden="true"><use href="#ic-playlist" /></svg>
           </button>
           <button type="button" id="player-close-btn" class="player-icon-btn player-close-btn" title="Kapat (Esc)" aria-label="Oynatıcıyı kapat">
@@ -1009,16 +1246,64 @@
 
       <div class="player-main">
         <div class="player-stage" id="player-stage">
-          <video id="player-video" class="player-video" playsinline preload="metadata"></video>
+          <!-- Reactive Ambilight Cinema Halo -->
+          <canvas id="player-ambilight" class="player-ambilight" aria-hidden="true"></canvas>
 
-          <!-- Audio Visualizer Stage -->
+          <!-- Video Viewport Wrapper (Transform / Zoom / Aspect Target) -->
+          <div class="player-video-frame" id="player-video-frame">
+            <video id="player-video" class="player-video" playsinline preload="metadata" crossorigin="anonymous"></video>
+          </div>
+
+          <!-- Custom Styled Subtitle Overlay -->
+          <div id="player-subtitle-layer" class="player-subtitle-layer hidden" aria-live="off">
+            <span id="player-subtitle-text" class="player-subtitle-text"></span>
+          </div>
+
+          <!-- Audio Observatory Stage (3 Visualizers + Vinyl Deck) -->
           <div id="player-audio-stage" class="player-audio-stage hidden">
-            <div class="player-audio-disc" aria-hidden="true">
-              <svg class="icon" aria-hidden="true"><use href="#ic-music" /></svg>
+            <div class="audio-obs-modebar" id="player-viz-modes" role="group" aria-label="Görselleştirici modu">
+              <button type="button" class="obs-mode-btn active" data-viz="orbital" aria-pressed="true">Orbital</button>
+              <button type="button" class="obs-mode-btn" data-viz="spectrum" aria-pressed="false">Spektrum</button>
+              <button type="button" class="obs-mode-btn" data-viz="scope" aria-pressed="false">Osiloskop</button>
+            </div>
+            <div class="audio-obs-center">
+              <div class="audio-disc-3d-wrap">
+                <div class="player-audio-disc" id="player-audio-disc" aria-hidden="true">
+                  <div class="audio-disc-grooves"></div>
+                  <div class="audio-disc-core">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-music" /></svg>
+                  </div>
+                </div>
+              </div>
+              <canvas id="player-viz-canvas" class="player-viz-canvas" aria-hidden="true"></canvas>
             </div>
             <div class="player-audio-title" id="player-audio-title"></div>
             <div class="player-audio-sub mono" id="player-audio-sub"></div>
-            <canvas id="player-viz-canvas" class="player-viz-canvas" aria-hidden="true"></canvas>
+          </div>
+
+          <!-- Camera Shutter Flash -->
+          <div id="player-shutter" class="player-shutter" aria-hidden="true"></div>
+
+          <!-- Floating Technical Inspector HUD ("Stats for Nerds") -->
+          <div id="player-hud" class="player-hud hidden" role="region" aria-label="Teknik medya bilgileri">
+            <div class="player-hud-head">
+              <span class="mono">TEKNİK KÜNYE // INSPECTOR</span>
+              <button type="button" id="player-hud-close" class="btn-icon btn-icon-xs" aria-label="Künyeyi kapat">
+                <svg class="icon" aria-hidden="true"><use href="#ic-x" /></svg>
+              </button>
+            </div>
+            <div id="player-hud-grid" class="player-hud-grid mono"></div>
+          </div>
+
+          <!-- A-B Loop Floating Indicator -->
+          <div id="player-ab-banner" class="player-ab-banner hidden">
+            <span class="ab-dot" aria-hidden="true"></span>
+            <span id="player-ab-text" class="mono">A-B: 00:00 → 00:00</span>
+            <button type="button" id="player-ab-clip-quick" class="btn btn-primary btn-xs">
+              <svg class="icon" aria-hidden="true"><use href="#ic-scissors" /></svg>
+              <span>Klip Kaydet</span>
+            </button>
+            <button type="button" id="player-ab-clear-quick" class="btn btn-ghost btn-xs">Temizle</button>
           </div>
 
           <!-- Center Animated Action Flash -->
@@ -1046,97 +1331,383 @@
               <span>Varsayılan oynatıcıda aç</span>
             </button>
           </div>
+
+          <!-- Keyboard Shortcuts Overlay -->
+          <div id="player-keys-modal" class="player-keys-modal hidden" role="dialog" aria-label="Klavye kısayolları">
+            <div class="player-keys-card">
+              <div class="player-keys-head">
+                <span class="mono">PRISM DECK // KLAVYE KISAYOLLARI</span>
+                <button type="button" id="player-keys-close" class="player-icon-btn" aria-label="Kapat">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-x" /></svg>
+                </button>
+              </div>
+              <div class="player-keys-grid mono">
+                <div><kbd>Space</kbd> / <kbd>K</kbd><span>Oynat / Duraklat</span></div>
+                <div><kbd>←</kbd> / <kbd>→</kbd><span>±5 sn (Shift ±15)</span></div>
+                <div><kbd>J</kbd> / <kbd>L</kbd><span>±10 sn atla</span></div>
+                <div><kbd>,</kbd> / <kbd>.</kbd><span>Kare geri / ileri</span></div>
+                <div><kbd>↑</kbd> / <kbd>↓</kbd><span>Ses düzeyi ±5%</span></div>
+                <div><kbd>M</kbd><span>Sessize al</span></div>
+                <div><kbd>0</kbd>–<kbd>9</kbd><span>%0–%90 konuma atla</span></div>
+                <div><kbd>[</kbd> / <kbd>]</kbd><span>A / B döngü noktası</span></div>
+                <div><kbd>\</kbd><span>A-B döngüyü temizle</span></div>
+                <div><kbd>B</kbd><span>Bu anı işaretle</span></div>
+                <div><kbd>S</kbd><span>PNG kare yakala</span></div>
+                <div><kbd>C</kbd><span>Altyazı aç/kapat</span></div>
+                <div><kbd>G</kbd><span>Ortam ışığı (Ambilight)</span></div>
+                <div><kbd>D</kbd><span>Teknik künye HUD</span></div>
+                <div><kbd>I</kbd><span>Mini oynatıcı modu</span></div>
+                <div><kbd>F</kbd><span>Tam ekran</span></div>
+                <div><kbd>N</kbd> / <kbd>P</kbd><span>Sonraki / Önceki</span></div>
+                <div><kbd>-</kbd> / <kbd>=</kbd><span>Hız azalt / artır</span></div>
+                <div><kbd>Q</kbd><span>Stüdyo çekmecesi</span></div>
+                <div><kbd>Esc</kbd><span>Kapat / Çık</span></div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Side Playlist Drawer -->
-        <aside id="player-playlist-panel" class="player-playlist-panel" aria-label="Oynatma listesi">
-          <div class="pl-header">
-            <div class="pl-header-title">
-              <span>Medya Listesi</span>
-              <span class="nav-badge mono" id="player-playlist-count">0</span>
-            </div>
-            <button type="button" id="player-playlist-close" class="player-icon-btn" aria-label="Listeyi kapat">
+        <!-- Multi-Tab Studio & Queue Drawer -->
+        <aside id="player-playlist-panel" class="player-playlist-panel" aria-label="Oynatıcı Stüdyosu">
+          <div class="studio-tabs" id="player-studio-tabs" role="tablist">
+            <button type="button" class="studio-tab active" data-studio-tab="queue" role="tab" aria-selected="true" title="Oynatma Listesi">
+              <svg class="icon" aria-hidden="true"><use href="#ic-playlist" /></svg>
+              <span>Liste</span>
+            </button>
+            <button type="button" class="studio-tab" data-studio-tab="audio" role="tab" aria-selected="false" title="5-Bant Ekolayzer ve Ses">
+              <svg class="icon" aria-hidden="true"><use href="#ic-sliders" /></svg>
+              <span>Ses</span>
+            </button>
+            <button type="button" class="studio-tab" data-studio-tab="video" role="tab" aria-selected="false" title="Görüntü ve Renk">
+              <svg class="icon" aria-hidden="true"><use href="#ic-palette" /></svg>
+              <span>Görüntü</span>
+            </button>
+            <button type="button" class="studio-tab" data-studio-tab="subs" role="tab" aria-selected="false" title="Altyazı">
+              <svg class="icon" aria-hidden="true"><use href="#ic-subtitles" /></svg>
+              <span>Altyazı</span>
+            </button>
+            <button type="button" class="studio-tab" data-studio-tab="markers" role="tab" aria-selected="false" title="İşaretler, Bölümler ve Klip">
+              <svg class="icon" aria-hidden="true"><use href="#ic-bookmark" /></svg>
+              <span>Klip</span>
+            </button>
+            <button type="button" id="player-playlist-close" class="studio-close-btn" aria-label="Paneli kapat">
               <svg class="icon" aria-hidden="true"><use href="#ic-x" /></svg>
             </button>
           </div>
-          <div id="player-playlist-list" class="pl-list"></div>
+
+          <!-- Tab 1: Queue / Playlist -->
+          <div class="studio-pane" data-studio-pane="queue">
+            <div class="pl-header">
+              <div class="pl-header-title">
+                <span>Sıradaki Medya</span>
+                <span class="nav-badge mono" id="player-playlist-count">0</span>
+              </div>
+              <div class="pl-header-actions">
+                <button type="button" id="player-shuffle-btn" class="player-icon-btn btn-xs-ic" title="Karıştır" aria-label="Karıştır" aria-pressed="false">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-shuffle" /></svg>
+                </button>
+                <button type="button" id="player-add-local-btn" class="player-icon-btn btn-xs-ic" title="Yerel dosya ekle" aria-label="Yerel dosya ekle">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-upload" /></svg>
+                </button>
+              </div>
+            </div>
+            <div class="pl-search-wrap">
+              <input type="search" id="player-queue-search" class="studio-input" placeholder="Listede ara..." autocomplete="off" spellcheck="false">
+            </div>
+            <div id="player-playlist-list" class="pl-list"></div>
+          </div>
+
+          <!-- Tab 2: Audio EQ & Mastering Lab -->
+          <div class="studio-pane hidden" data-studio-pane="audio">
+            <div class="studio-section">
+              <div class="studio-sec-head">
+                <span class="studio-sec-title">5-Bant Ekolayzer</span>
+                <button type="button" id="player-eq-reset" class="studio-reset-btn mono">Sıfırla</button>
+              </div>
+              <div class="studio-presets" id="player-eq-presets">
+                <button type="button" class="preset-chip active" data-eq="flat">Flat</button>
+                <button type="button" class="preset-chip" data-eq="cinema">Sinema</button>
+                <button type="button" class="preset-chip" data-eq="bass">Bas+</button>
+                <button type="button" class="preset-chip" data-eq="vocal">Vokal</button>
+                <button type="button" class="preset-chip" data-eq="night">Gece</button>
+                <button type="button" class="preset-chip" data-eq="bright">Parlak</button>
+              </div>
+              <div class="eq-bank" id="player-eq-bank">
+                <div class="eq-col"><span class="eq-val mono" data-eq-val="0">0</span><input type="range" class="eq-slider" data-eq-band="0" min="-12" max="12" step="0.5" value="0"><span class="eq-freq mono">60</span></div>
+                <div class="eq-col"><span class="eq-val mono" data-eq-val="1">0</span><input type="range" class="eq-slider" data-eq-band="1" min="-12" max="12" step="0.5" value="0"><span class="eq-freq mono">230</span></div>
+                <div class="eq-col"><span class="eq-val mono" data-eq-val="2">0</span><input type="range" class="eq-slider" data-eq-band="2" min="-12" max="12" step="0.5" value="0"><span class="eq-freq mono">910</span></div>
+                <div class="eq-col"><span class="eq-val mono" data-eq-val="3">0</span><input type="range" class="eq-slider" data-eq-band="3" min="-12" max="12" step="0.5" value="0"><span class="eq-freq mono">3.6k</span></div>
+                <div class="eq-col"><span class="eq-val mono" data-eq-val="4">0</span><input type="range" class="eq-slider" data-eq-band="4" min="-12" max="12" step="0.5" value="0"><span class="eq-freq mono">14k</span></div>
+              </div>
+            </div>
+
+            <div class="studio-section">
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Ses Güçlendirme</span><span class="mono" id="player-boost-val">100%</span></div>
+                <input type="range" id="player-boost-slider" class="studio-range" min="100" max="200" step="5" value="100">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Stereo Denge (Pan)</span><span class="mono" id="player-pan-val">Orta</span></div>
+                <input type="range" id="player-pan-slider" class="studio-range" min="-1" max="1" step="0.05" value="0">
+              </div>
+              <label class="studio-toggle-line">
+                <span>Gece Ses Dengeleyici (Kompresör)</span>
+                <input type="checkbox" id="player-compressor-toggle">
+              </label>
+              <label class="studio-toggle-line">
+                <span>Hızda Ses Tonunu Koru</span>
+                <input type="checkbox" id="player-pitch-toggle" checked>
+              </label>
+            </div>
+
+            <div class="studio-section">
+              <div class="studio-sec-head"><span class="studio-sec-title">Uyku Zamanlayıcı</span></div>
+              <div class="studio-presets" id="player-sleep-presets">
+                <button type="button" class="preset-chip active" data-sleep="0">Kapalı</button>
+                <button type="button" class="preset-chip" data-sleep="15">15 dk</button>
+                <button type="button" class="preset-chip" data-sleep="30">30 dk</button>
+                <button type="button" class="preset-chip" data-sleep="60">60 dk</button>
+                <button type="button" class="preset-chip" data-sleep="end">Bitişte</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Video Grading & Transform Lab -->
+          <div class="studio-pane hidden" data-studio-pane="video">
+            <div class="studio-section">
+              <div class="studio-sec-head">
+                <span class="studio-sec-title">Sinema Renk Profilleri</span>
+                <button type="button" id="player-video-reset" class="studio-reset-btn mono">Sıfırla</button>
+              </div>
+              <div class="studio-presets" id="player-look-presets">
+                <button type="button" class="preset-chip active" data-look="natural">Doğal</button>
+                <button type="button" class="preset-chip" data-look="cinema">Sinema</button>
+                <button type="button" class="preset-chip" data-look="vivid">Canlı HDR</button>
+                <button type="button" class="preset-chip" data-look="night">Gece Sıcak</button>
+                <button type="button" class="preset-chip" data-look="noir">Noir B&amp;W</button>
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Parlaklık</span><span class="mono" id="vlab-bright-val">100%</span></div>
+                <input type="range" id="vlab-bright" class="studio-range" min="40" max="180" step="2" value="100">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Kontrast</span><span class="mono" id="vlab-contrast-val">100%</span></div>
+                <input type="range" id="vlab-contrast" class="studio-range" min="50" max="180" step="2" value="100">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Doygunluk</span><span class="mono" id="vlab-sat-val">100%</span></div>
+                <input type="range" id="vlab-sat" class="studio-range" min="0" max="200" step="2" value="100">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Renk Tonu (Hue)</span><span class="mono" id="vlab-hue-val">0°</span></div>
+                <input type="range" id="vlab-hue" class="studio-range" min="-180" max="180" step="2" value="0">
+              </div>
+            </div>
+
+            <div class="studio-section">
+              <div class="studio-sec-head"><span class="studio-sec-title">Kadraj &amp; Dönüşüm</span></div>
+              <div class="studio-presets" id="player-aspect-presets">
+                <button type="button" class="preset-chip active" data-aspect="contain">Sığdır</button>
+                <button type="button" class="preset-chip" data-aspect="cover">Doldur</button>
+                <button type="button" class="preset-chip" data-aspect="16:9">16:9</button>
+                <button type="button" class="preset-chip" data-aspect="21:9">21:9</button>
+                <button type="button" class="preset-chip" data-aspect="4:3">4:3</button>
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Yakınlaştırma</span><span class="mono" id="vlab-zoom-val">1.00x</span></div>
+                <input type="range" id="vlab-zoom" class="studio-range" min="1" max="3" step="0.05" value="1">
+              </div>
+              <div class="studio-btn-row">
+                <button type="button" id="player-rotate-btn" class="btn btn-secondary btn-sm">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-rotate" /></svg>
+                  <span>90° Döndür</span>
+                </button>
+                <button type="button" id="player-mirror-btn" class="btn btn-secondary btn-sm">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-flip" /></svg>
+                  <span>Ayna</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Subtitles Engine -->
+          <div class="studio-pane hidden" data-studio-pane="subs">
+            <div class="studio-section">
+              <div class="studio-sec-head">
+                <span class="studio-sec-title">Altyazı Parçaları</span>
+                <input type="file" id="player-sub-file-input" class="hidden" accept=".vtt,.srt">
+                <button type="button" id="player-sub-load-btn" class="studio-reset-btn mono">+ .SRT/.VTT</button>
+              </div>
+              <div id="player-sub-tracks" class="studio-list"></div>
+            </div>
+            <div class="studio-section">
+              <div class="studio-sec-head"><span class="studio-sec-title">Altyazı Görünümü &amp; Senkron</span></div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Yazı Boyutu</span><span class="mono" id="sub-size-val">20px</span></div>
+                <input type="range" id="sub-size-slider" class="studio-range" min="14" max="40" step="1" value="20">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Dikey Konum</span><span class="mono" id="sub-pos-val">12%</span></div>
+                <input type="range" id="sub-pos-slider" class="studio-range" min="4" max="36" step="1" value="12">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Arka Plan Opaklığı</span><span class="mono" id="sub-bg-val">72%</span></div>
+                <input type="range" id="sub-bg-slider" class="studio-range" min="0" max="100" step="5" value="72">
+              </div>
+              <div class="studio-slider-row">
+                <div class="studio-slider-label"><span>Zaman Kaydırma</span><span class="mono" id="sub-offset-val">0.0s</span></div>
+                <input type="range" id="sub-offset-slider" class="studio-range" min="-10" max="10" step="0.25" value="0">
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 5: Bookmarks, Chapters & FFmpeg Clip Cutter -->
+          <div class="studio-pane hidden" data-studio-pane="markers">
+            <div class="studio-section">
+              <div class="studio-sec-head"><span class="studio-sec-title">A-B Döngü &amp; Klip Kesici</span></div>
+              <div class="ab-control-row">
+                <button type="button" id="player-set-a-btn" class="btn btn-secondary btn-sm mono">A: <span id="player-a-label">--:--</span></button>
+                <button type="button" id="player-set-b-btn" class="btn btn-secondary btn-sm mono">B: <span id="player-b-label">--:--</span></button>
+                <button type="button" id="player-clear-ab-btn" class="btn btn-ghost btn-sm">Sil</button>
+              </div>
+              <button type="button" id="player-export-clip-btn" class="btn btn-primary btn-sm studio-full-btn" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#ic-scissors" /></svg>
+                <span id="player-export-clip-label">A-B Aralığını Klip Kaydet</span>
+              </button>
+            </div>
+
+            <div class="studio-section">
+              <div class="studio-sec-head">
+                <span class="studio-sec-title">Sahne İşaretleri</span>
+                <button type="button" id="player-add-bookmark-btn" class="studio-reset-btn mono">+ İşaretle (B)</button>
+              </div>
+              <div id="player-bookmarks-list" class="studio-list"></div>
+            </div>
+
+            <div class="studio-section" id="player-chapters-section">
+              <div class="studio-sec-head"><span class="studio-sec-title">Video Bölümleri</span></div>
+              <div id="player-chapters-list" class="studio-list"></div>
+            </div>
+          </div>
         </aside>
       </div>
 
-      <!-- Custom Bottom Controls -->
+      <!-- Floating Obsidian Control Deck -->
       <div id="player-controls" class="player-controls">
-        <div
-          id="player-seek"
-          class="player-seek"
-          role="slider"
-          tabindex="0"
-          aria-label="Oynatma konumu"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow="0"
-        >
-          <div id="player-seek-tooltip" class="player-seek-tooltip mono hidden">00:00</div>
-          <div class="player-seek-track">
-            <div id="player-seek-buffered" class="player-seek-buffered"></div>
-            <div id="player-seek-fill" class="player-seek-fill"></div>
-          </div>
-          <div id="player-seek-thumb" class="player-seek-thumb"></div>
-        </div>
-
-        <div class="player-bar">
-          <div class="player-bar-left">
-            <button type="button" id="player-prev-btn" class="player-icon-btn" title="Önceki (P)" aria-label="Önceki">
-              <svg class="icon" aria-hidden="true"><use href="#ic-prev" /></svg>
-            </button>
-            <button type="button" id="player-play-btn" class="player-icon-btn player-play-primary" title="Oynat / Duraklat (Space)" aria-label="Oynat">
-              <svg class="icon" aria-hidden="true"><use href="#ic-play" /></svg>
-            </button>
-            <button type="button" id="player-next-btn" class="player-icon-btn" title="Sonraki (N)" aria-label="Sonraki">
-              <svg class="icon" aria-hidden="true"><use href="#ic-next" /></svg>
-            </button>
-
-            <div class="player-time mono">
-              <span id="player-time-current">00:00</span>
-              <span class="player-time-sep">/</span>
-              <span id="player-time-total">--:--</span>
+        <div class="player-deck">
+          <div
+            id="player-seek"
+            class="player-seek"
+            role="slider"
+            tabindex="0"
+            aria-label="Oynatma konumu"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div id="player-seek-tooltip" class="player-seek-tooltip hidden">
+              <div id="player-seek-preview-wrap" class="seek-preview-wrap hidden">
+                <img id="player-seek-preview-img" class="seek-preview-img" alt="">
+              </div>
+              <span id="player-seek-tooltip-time" class="mono">00:00</span>
+              <span id="player-seek-tooltip-chap" class="seek-tooltip-chap hidden"></span>
             </div>
+            <div class="player-seek-track">
+              <div id="player-seek-buffered" class="player-seek-buffered"></div>
+              <div id="player-seek-ab" class="player-seek-ab hidden"></div>
+              <div id="player-seek-fill" class="player-seek-fill"></div>
+              <div id="player-seek-chapters" class="player-seek-chapters"></div>
+              <div id="player-seek-bookmarks" class="player-seek-bookmarks"></div>
+            </div>
+            <div id="player-seek-thumb" class="player-seek-thumb"></div>
           </div>
 
-          <div class="player-bar-right">
-            <div class="player-vol-group">
-              <button type="button" id="player-mute-btn" class="player-icon-btn" title="Sessiz (M)" aria-label="Sesi kapat">
-                <svg class="icon" aria-hidden="true"><use href="#ic-volume" /></svg>
+          <div class="player-bar">
+            <div class="player-bar-left">
+              <button type="button" id="player-prev-btn" class="player-icon-btn" title="Önceki (P)" aria-label="Önceki">
+                <svg class="icon" aria-hidden="true"><use href="#ic-prev" /></svg>
               </button>
-              <input
-                type="range"
-                id="player-volume"
-                class="player-volume-slider"
-                min="0"
-                max="100"
-                value="90"
-                aria-label="Ses düzeyi"
-              >
+              <button type="button" id="player-step-back-btn" class="player-icon-btn player-compact-hide" title="1 Kare Geri (,)" aria-label="Bir kare geri">
+                <svg class="icon" aria-hidden="true"><use href="#ic-step-back" /></svg>
+              </button>
+              <button type="button" id="player-play-btn" class="player-icon-btn player-play-primary" title="Oynat / Duraklat (Space)" aria-label="Oynat">
+                <svg class="icon" aria-hidden="true"><use href="#ic-play" /></svg>
+              </button>
+              <button type="button" id="player-step-fwd-btn" class="player-icon-btn player-compact-hide" title="1 Kare İleri (.)" aria-label="Bir kare ileri">
+                <svg class="icon" aria-hidden="true"><use href="#ic-step-fwd" /></svg>
+              </button>
+              <button type="button" id="player-next-btn" class="player-icon-btn" title="Sonraki (N)" aria-label="Sonraki">
+                <svg class="icon" aria-hidden="true"><use href="#ic-next" /></svg>
+              </button>
+
+              <button type="button" id="player-time-toggle" class="player-time mono" title="Kalan süre / Toplam süre değiştir">
+                <span id="player-time-current">00:00</span>
+                <span class="player-time-sep">/</span>
+                <span id="player-time-total">--:--</span>
+              </button>
+
+              <button type="button" id="player-quick-bookmark-btn" class="player-icon-btn player-compact-hide" title="Bu anı işaretle (B)" aria-label="Sahne işareti ekle">
+                <svg class="icon" aria-hidden="true"><use href="#ic-bookmark" /></svg>
+              </button>
+              <button type="button" id="player-quick-ab-btn" class="player-pill-btn mono player-compact-hide" title="A-B Döngü Noktası ([ / ])" aria-label="A-B döngü">A-B</button>
             </div>
 
-            <select id="player-speed" class="player-speed-select mono" aria-label="Oynatma hızı" title="Oynatma hızı">
-              <option value="0.5">0.5x</option>
-              <option value="0.75">0.75x</option>
-              <option value="1" selected>1x</option>
-              <option value="1.25">1.25x</option>
-              <option value="1.5">1.5x</option>
-              <option value="1.75">1.75x</option>
-              <option value="2">2x</option>
-            </select>
+            <div class="player-bar-right">
+              <div class="player-vol-group">
+                <button type="button" id="player-mute-btn" class="player-icon-btn" title="Sessiz (M)" aria-label="Sesi kapat">
+                  <svg class="icon" aria-hidden="true"><use href="#ic-volume" /></svg>
+                </button>
+                <input
+                  type="range"
+                  id="player-volume"
+                  class="player-volume-slider"
+                  min="0"
+                  max="100"
+                  value="90"
+                  aria-label="Ses düzeyi"
+                >
+                <span id="player-vol-pct" class="player-vol-pct mono">90%</span>
+              </div>
 
-            <button type="button" id="player-loop-btn" class="player-icon-btn" title="Döngü" aria-label="Döngü" aria-pressed="false">
-              <svg class="icon" aria-hidden="true"><use href="#ic-repeat" /></svg>
-            </button>
-            <button type="button" id="player-pip-btn" class="player-icon-btn" title="Pencere içinde pencere" aria-label="Pencere içinde pencere">
-              <svg class="icon" aria-hidden="true"><use href="#ic-pip" /></svg>
-            </button>
-            <button type="button" id="player-fs-btn" class="player-icon-btn" title="Tam ekran (F)" aria-label="Tam ekran">
-              <svg class="icon" aria-hidden="true"><use href="#ic-maximize" /></svg>
-            </button>
+              <div class="player-speed-wrap">
+                <button type="button" id="player-speed-btn" class="player-pill-btn mono" title="Oynatma hızı (- / =)" aria-haspopup="true" aria-expanded="false">1x</button>
+                <div id="player-speed-popover" class="player-popover hidden" role="dialog" aria-label="Oynatma hızı">
+                  <div class="pop-row">
+                    <span class="mono">HIZ</span>
+                    <span class="mono accent" id="player-speed-readout">1.00x</span>
+                  </div>
+                  <input type="range" id="player-speed-slider" class="studio-range" min="0.25" max="4" step="0.05" value="1">
+                  <div class="pop-chips" id="player-speed-chips">
+                    <button type="button" class="preset-chip" data-speed="0.5">0.5x</button>
+                    <button type="button" class="preset-chip" data-speed="0.75">0.75x</button>
+                    <button type="button" class="preset-chip active" data-speed="1">1x</button>
+                    <button type="button" class="preset-chip" data-speed="1.25">1.25x</button>
+                    <button type="button" class="preset-chip" data-speed="1.5">1.5x</button>
+                    <button type="button" class="preset-chip" data-speed="2">2x</button>
+                    <button type="button" class="preset-chip" data-speed="3">3x</button>
+                  </div>
+                </div>
+              </div>
+
+              <button type="button" id="player-cc-btn" class="player-icon-btn player-compact-hide" title="Altyazılar (C)" aria-label="Altyazı" aria-pressed="false">
+                <svg class="icon" aria-hidden="true"><use href="#ic-subtitles" /></svg>
+              </button>
+              <button type="button" id="player-eq-btn" class="player-icon-btn player-compact-hide" title="Ekolayzer & Ses Stüdyosu" aria-label="Ses stüdyosu">
+                <svg class="icon" aria-hidden="true"><use href="#ic-sliders" /></svg>
+              </button>
+              <button type="button" id="player-vlab-btn" class="player-icon-btn player-compact-hide" title="Görüntü & Renk Laboratuvarı" aria-label="Görüntü laboratuvarı">
+                <svg class="icon" aria-hidden="true"><use href="#ic-palette" /></svg>
+              </button>
+              <button type="button" id="player-loop-btn" class="player-icon-btn" title="Tekrar Modu (Kapalı / Liste / Tek)" aria-label="Döngü" aria-pressed="false">
+                <svg class="icon" aria-hidden="true"><use href="#ic-repeat" /></svg>
+              </button>
+              <button type="button" id="player-pip-btn" class="player-icon-btn" title="Pencere içinde pencere" aria-label="Pencere içinde pencere">
+                <svg class="icon" aria-hidden="true"><use href="#ic-pip" /></svg>
+              </button>
+              <button type="button" id="player-fs-btn" class="player-icon-btn" title="Tam ekran (F)" aria-label="Tam ekran">
+                <svg class="icon" aria-hidden="true"><use href="#ic-maximize" /></svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1186,9 +1757,10 @@
   <div id="offer-container" class="offer-container" aria-live="polite"></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/fx.js"></script>
-  <script src="/player.js"></script>
-  <script src="/ui.js"></script>
-  <script src="/app.js"></script>
+  <script src="/fx.js?v=6"></script>
+  <script src="/webgl3d.js?v=6"></script>
+  <script src="/player.js?v=6"></script>
+  <script src="/ui.js?v=6"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>
