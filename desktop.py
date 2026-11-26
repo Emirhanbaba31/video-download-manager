@@ -499,7 +499,10 @@ class DesktopController:
         with self._browser_lock:
             self._browser_window = None
 
-    def _analyze_in_main(self, url):
+    def analyze_external(self, url, referer=None):
+        self._analyze_in_main(url, referer=referer)
+
+    def _analyze_in_main(self, url, referer=None):
         self.show_main_window()
         with self._state_lock:
             win = self._main_window
@@ -507,7 +510,7 @@ class DesktopController:
             return
         try:
             win.evaluate_js(
-                f"window.vdmAnalyzeUrl && window.vdmAnalyzeUrl({json.dumps(url)})"
+                f"window.vdmExternalAnalyze ? window.vdmExternalAnalyze({json.dumps(url)}, {json.dumps(referer)}) : (window.vdmAnalyzeUrl && window.vdmAnalyzeUrl({json.dumps(url)}))"
             )
         except Exception:
             pass

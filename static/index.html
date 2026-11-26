@@ -279,6 +279,18 @@
           <div class="settings-actions">
             <button type="button" id="save-settings-btn" class="btn btn-primary">Kaydet</button>
           </div>
+          <div class="form-group settings-section extension-section">
+            <label class="option-label" for="setting-extension-dir">Chrome eklentisi</label>
+            <ol class="extension-steps">
+              <li><span class="mono">chrome://extensions</span> adresini açın</li>
+              <li>Geliştirici modunu açın</li>
+              <li>Paketlenmemiş öğe yükle ile aşağıdaki klasörü seçin</li>
+            </ol>
+            <div class="input-with-btn">
+              <input type="text" id="setting-extension-dir" class="text-input mono" readonly spellcheck="false">
+              <button type="button" id="open-extension-folder-btn" class="btn btn-secondary">Eklenti klasörünü aç</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>

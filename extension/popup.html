@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>VDM Video Download Manager</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">VDM</span>
+      </div>
+      <div class="status-pill" id="status-pill">
+        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+        <span id="status-text">Kontrol ediliyor...</span>
+      </div>
+    </header>
+
+    <div class="error-banner hidden" id="error-banner" role="alert"></div>
+
+    <button type="button" class="btn-page" id="download-page-btn">
+      Bu sayfayı VDM ile indir
+    </button>
+
+    <section class="media-section">
+      <div class="section-head">
+        <span class="section-title">Yakalanan Medya</span>
+        <span class="count-badge" id="media-count">0</span>
+      </div>
+      <div class="media-list" id="media-list"></div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

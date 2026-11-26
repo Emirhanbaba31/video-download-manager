@@ -52,6 +52,7 @@ FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable if FROZEN else __file__).resolve().parent
 STATIC_DIR = (Path(getattr(sys, "_MEIPASS", BASE_DIR)) / "static").resolve()
 BIN_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) / "bin"
+EXTENSION_DIR = (BASE_DIR / "extension").resolve()
 
 
 def find_tool(name):
@@ -1369,9 +1370,12 @@ class VDMHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path = urllib.parse.urlsplit(self.path).path
-            if path == "/api/settings":
+            if path == "/api/ping":
+                self.send_json(200, {"ok": True, "app": "VDM", "version": "2.0.0"})
+            elif path == "/api/settings":
                 payload = get_settings()
                 payload["aria2_available"] = bool(ARIA2C)
+                payload["extension_dir"] = str(EXTENSION_DIR)
                 with scheduler_lock:
                     payload["shutdown_pending"] = shutdown_pending
                 self.send_json(200, payload)
@@ -1430,6 +1434,10 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_open_file(body)
             elif path == "/api/open-folder":
                 self.handle_open_folder()
+            elif path == "/api/open-extension-folder":
+                self.handle_open_extension_folder()
+            elif path == "/api/external":
+                self.handle_post_external(body)
             elif path == "/api/browser/open":
                 self.handle_post_browser_open(body)
             elif path == "/api/shutdown":
@@ -1600,11 +1608,48 @@ class VDMHandler(BaseHTTPRequestHandler):
         if not url:
             self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
             return
+        referer = body.get("referer")
+        if referer is not None and referer != "":
+            referer = validate_url(referer)
+            if not referer:
+                self.send_json(400, {"error": "Geçersiz referer bağlantısı."})
+                return
+        else:
+            referer = None
         try:
-            info = resolve_url_info(url)
+            info = resolve_url_info(url, referer=referer)
             self.send_json(200, info)
         except Exception as exc:
             self.send_json(400, {"error": str(exc) or "Bağlantı analiz edilemedi."})
+
+    def handle_post_external(self, body):
+        url = validate_url(body.get("url"))
+        if not url:
+            self.send_json(400, {"error": "Geçerli bir http veya https bağlantısı girin."})
+            return
+        referer = body.get("referer")
+        if referer is not None and referer != "":
+            referer = validate_url(referer)
+            if not referer:
+                self.send_json(400, {"error": "Geçersiz referer bağlantısı."})
+                return
+        else:
+            referer = None
+        title = body.get("title")
+        if title is not None:
+            if not isinstance(title, str):
+                self.send_json(400, {"error": "Geçersiz başlık."})
+                return
+            title = title.strip()[:300]
+        if desktop_ctrl is None:
+            self.send_json(503, {"error": "Uygulama penceresi hazır değil."})
+            return
+        threading.Thread(
+            target=desktop_ctrl.analyze_external,
+            args=(url, referer),
+            daemon=True,
+        ).start()
+        self.send_json(200, {"ok": True})
 
     def handle_post_browser_open(self, body):
         url = validate_url(body.get("url"))
@@ -1864,6 +1909,13 @@ class VDMHandler(BaseHTTPRequestHandler):
         dl_dir = get_settings()["download_dir"]
         os.makedirs(dl_dir, exist_ok=True)
         os.startfile(dl_dir)
+        self.send_json(200, {"ok": True})
+
+    def handle_open_extension_folder(self):
+        if not EXTENSION_DIR.is_dir():
+            self.send_json(404, {"error": "Eklenti klasörü bulunamadı."})
+            return
+        os.startfile(str(EXTENSION_DIR))
         self.send_json(200, {"ok": True})
 
 

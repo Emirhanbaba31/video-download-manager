@@ -886,6 +886,21 @@ body {
   gap: 10px;
 }
 
+.extension-section {
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+
+.extension-steps {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  color: var(--text-1);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* In-app Browser Tab */
 .quick-links-block {
   margin-top: 16px;

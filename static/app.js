@@ -14,6 +14,8 @@
 
   const state = {
     analyzedUrl: "",
+    pendingRefererUrl: "",
+    pendingReferer: null,
     info: null,
     mode: "video",
     selectedHeight: null,
@@ -90,6 +92,8 @@
     settingStartWithWindows: document.getElementById("setting-start-with-windows"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
+    settingExtensionDir: document.getElementById("setting-extension-dir"),
+    openExtensionFolderBtn: document.getElementById("open-extension-folder-btn"),
     offerContainer: document.getElementById("offer-container"),
     toastContainer: document.getElementById("toast-container"),
   };
@@ -296,11 +300,16 @@
       showToast("Lütfen bir bağlantı girin.", true);
       return;
     }
+    const referer = state.pendingRefererUrl === url ? state.pendingReferer : null;
+    if (!referer) {
+      state.pendingRefererUrl = "";
+      state.pendingReferer = null;
+    }
     setAnalyzing(true);
     try {
       const info = await apiRequest("/api/info", {
         method: "POST",
-        body: { url },
+        body: referer ? { url, referer } : { url },
       });
       state.analyzedUrl = url;
       state.info = info;
@@ -321,6 +330,7 @@
 
     const schedule = Boolean(els.scheduleCheckbox.checked);
     const isFile = state.info.kind === "file";
+    const referer = state.pendingRefererUrl === state.analyzedUrl ? state.pendingReferer : null;
     let payload;
 
     if (isFile) {
@@ -344,6 +354,9 @@
         playlist: Boolean(state.info.is_playlist && els.playlistCheckbox.checked),
         schedule,
       };
+    }
+    if (referer) {
+      payload.referer = referer;
     }
 
     els.downloadBtn.disabled = true;
@@ -820,6 +833,7 @@
       els.settingMinimizeToTray.checked = cfg.minimize_to_tray !== false;
       els.settingClipboardWatch.checked = cfg.clipboard_watch !== false;
       els.settingStartWithWindows.checked = Boolean(cfg.start_with_windows);
+      els.settingExtensionDir.value = cfg.extension_dir || "";
       updateShutdownBanner(Boolean(cfg.shutdown_pending));
     } catch (err) {
       showToast(err.message || "Ayarlar yüklenemedi.", true);
@@ -999,6 +1013,14 @@
     }
   }
 
+  async function openExtensionFolder() {
+    try {
+      await apiRequest("/api/open-extension-folder", { method: "POST" });
+    } catch (err) {
+      showToast(err.message || "Eklenti klasörü açılamadı.", true);
+    }
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     for (const btn of els.tabBtns) {
@@ -1015,11 +1037,23 @@
     if (tab === "settings") loadSettings();
   }
 
-  window.vdmAnalyzeUrl = (url) => {
+  window.vdmExternalAnalyze = (url, referer) => {
     if (typeof url !== "string" || !url.trim()) return;
-    els.urlInput.value = url.trim();
+    const trimmed = url.trim();
+    els.urlInput.value = trimmed;
+    if (typeof referer === "string" && isSafeHttpUrl(referer.trim())) {
+      state.pendingRefererUrl = trimmed;
+      state.pendingReferer = referer.trim();
+    } else {
+      state.pendingRefererUrl = "";
+      state.pendingReferer = null;
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
     handleAnalyze();
+  };
+
+  window.vdmAnalyzeUrl = (url) => {
+    window.vdmExternalAnalyze(url, null);
   };
 
   // Event bindings
@@ -1069,6 +1103,7 @@
   els.clearHistoryBtn.addEventListener("click", clearHistory);
   els.saveSettingsBtn.addEventListener("click", saveSettings);
   els.openFolderBtn.addEventListener("click", openDownloadFolder);
+  els.openExtensionFolderBtn.addEventListener("click", openExtensionFolder);
 
   els.browserGoBtn.addEventListener("click", () => {
     openInAppBrowser(els.browserUrlInput.value);
