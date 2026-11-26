@@ -12,6 +12,8 @@ from PIL import Image, ImageDraw
 import pystray
 import webview
 
+import titlebar
+
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
@@ -462,6 +464,7 @@ class DesktopController:
                 js_api=self._browser_api,
             )
             self._browser_window = win
+            win.events.shown += lambda: titlebar.style_window("VDM Tarayıcı")
             win.events.loaded += self._on_browser_loaded
             win.events.closed += self._on_browser_closed
             if hasattr(win.events.loaded, "is_set") and win.events.loaded.is_set():

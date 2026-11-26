@@ -6,6 +6,7 @@
   const BASE_TITLE = "VDM // Video Download Manager";
   const SPARK_SAMPLES = 30;
   const TOAST_DURATION_MS = 3800;
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 18;
 
   const STATUS_LABELS = {
     queued: "Sırada",
@@ -41,6 +42,7 @@
     searchDownloads: "",
     searchHistory: "",
     sortBy: "date-desc",
+    viewMode: H.getAppearancePrefs().viewMode || "list",
     jobs: [],
     historyItems: [],
     visibleJobIds: [],
@@ -54,7 +56,6 @@
     dragDepth: 0,
   };
 
-  // Keyed DOM row registry so polling updates in place with zero hover/focus flicker
   const jobRows = new Map();
 
   const els = {
@@ -62,12 +63,20 @@
     dropOverlay: document.getElementById("drop-overlay"),
     shutdownBanner: document.getElementById("shutdown-banner"),
     abortShutdownBtn: document.getElementById("abort-shutdown-btn"),
+    overallRingWrap: document.getElementById("overall-ring-wrap"),
+    overallRingCircle: document.getElementById("overall-ring-circle"),
+    overallRingText: document.getElementById("overall-ring-text"),
     statActive: document.getElementById("stat-active"),
     statQueued: document.getElementById("stat-queued"),
     statSpeed: document.getElementById("stat-speed"),
     statCompleted: document.getElementById("stat-completed"),
+    statToday: document.getElementById("stat-today"),
+    diskWidget: document.getElementById("disk-widget"),
+    diskFreeText: document.getElementById("disk-free-text"),
+    diskBarFill: document.getElementById("disk-bar-fill"),
     totalSpeedSparkWrap: document.getElementById("total-speed-spark-wrap"),
     btnQuit: document.getElementById("btn-quit"),
+    urlCard: document.getElementById("url-card"),
     urlInput: document.getElementById("url-input"),
     pasteBtn: document.getElementById("paste-btn"),
     analyzeBtn: document.getElementById("analyze-btn"),
@@ -107,11 +116,14 @@
     categoryList: document.getElementById("category-list"),
     mobileCategories: document.getElementById("mobile-categories"),
     panelDownloads: document.getElementById("panel-downloads"),
+    panelLibrary: document.getElementById("panel-library"),
     panelBrowser: document.getElementById("panel-browser"),
     panelHistory: document.getElementById("panel-history"),
     panelSettings: document.getElementById("panel-settings"),
     downloadsSearch: document.getElementById("downloads-search"),
     downloadsSort: document.getElementById("downloads-sort"),
+    viewListBtn: document.getElementById("view-list-btn"),
+    viewGridBtn: document.getElementById("view-grid-btn"),
     historySearch: document.getElementById("history-search"),
     bulkBar: document.getElementById("bulk-bar"),
     bulkCount: document.getElementById("bulk-count"),
@@ -151,8 +163,7 @@
     toastContainer: document.getElementById("toast-container"),
   };
 
-  // Header total speed sparkline
-  const totalSpark = H.createSparklineSvg(108, 30, "sparkline-svg");
+  const totalSpark = H.createSparklineSvg(116, 34, "sparkline-svg");
   els.totalSpeedSparkWrap.appendChild(totalSpark.svg);
   H.updateSparkline(totalSpark, [], SPARK_SAMPLES);
 
@@ -181,9 +192,7 @@
     toast.setAttribute("role", type === "error" ? "alert" : "status");
 
     const iconName =
-      type === "error"
-        ? "ic-alert"
-        : type === "warning"
+      type === "error" || type === "warning"
         ? "ic-alert"
         : type === "info"
         ? "ic-bolt"
@@ -270,40 +279,6 @@
     return data;
   }
 
-  function formatDuration(sec) {
-    if (typeof sec !== "number" || !isFinite(sec) || sec < 0) return "";
-    const total = Math.floor(sec);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    const pad = (n) => String(n).padStart(2, "0");
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-  }
-
-  function formatBytes(bytes) {
-    if (typeof bytes !== "number" || !isFinite(bytes) || bytes < 0) return "";
-    if (bytes === 0) return "0 B";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-    const val = bytes / Math.pow(1024, idx);
-    return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
-  }
-
-  function formatSpeed(bps) {
-    if (typeof bps !== "number" || !isFinite(bps) || bps <= 0) return "0 B/s";
-    return `${formatBytes(bps)}/s`;
-  }
-
-  function formatSizePair(downloaded, total) {
-    if (!total || !isFinite(total)) return formatBytes(downloaded || 0);
-    if (total >= 1024 * 1024 && total < 1024 * 1024 * 1024) {
-      const dlMb = ((downloaded || 0) / (1024 * 1024)).toFixed(1);
-      const totMb = (total / (1024 * 1024)).toFixed(1);
-      return `${dlMb} / ${totMb} MB`;
-    }
-    return `${formatBytes(downloaded || 0)} / ${formatBytes(total)}`;
-  }
-
   function formatHeightLabel(h) {
     if (h === null || h === undefined) return "En İyi";
     if (h === 2160) return "2160p";
@@ -320,21 +295,81 @@
     return null;
   }
 
-  function formatDate(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    return d.toLocaleString("tr-TR");
-  }
-
-  function isSafeHttpUrl(url) {
-    return typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"));
-  }
-
   function isEditableTarget(el) {
     if (!el) return false;
     const tag = el.tagName;
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
+  function anyOverlayOpen() {
+    return Boolean(
+      (window.VDMPlayer && window.VDMPlayer.isOpen()) ||
+        (window.VDMUI &&
+          (window.VDMUI.isCommandPaletteOpen() || window.VDMUI.isOnboardingOpen()))
+    );
+  }
+
+  function syncMediaLibrary() {
+    if (window.VDMPlayer) {
+      window.VDMPlayer.syncMedia(state.jobs, state.historyItems);
+    }
+  }
+
+  function setViewMode(mode, persist = true) {
+    state.viewMode = mode === "grid" ? "grid" : "list";
+    const isGrid = state.viewMode === "grid";
+    els.jobsList.classList.toggle("view-grid", isGrid);
+    els.jobsList.classList.toggle("view-list", !isGrid);
+    if (els.viewListBtn) {
+      els.viewListBtn.classList.toggle("active", !isGrid);
+      els.viewListBtn.setAttribute("aria-pressed", String(!isGrid));
+    }
+    if (els.viewGridBtn) {
+      els.viewGridBtn.classList.toggle("active", isGrid);
+      els.viewGridBtn.setAttribute("aria-pressed", String(isGrid));
+    }
+    if (persist) H.saveAppearancePrefs({ viewMode: state.viewMode });
+  }
+
+  function updateTodayStats() {
+    if (!els.statToday) return;
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const d = now.getDate();
+
+    let count = 0;
+    let totalBytes = 0;
+    for (const item of state.historyItems) {
+      if (!item || !item.date) continue;
+      const dt = new Date(item.date);
+      if (isNaN(dt.getTime())) continue;
+      if (dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d) {
+        count++;
+        if (typeof item.size === "number" && isFinite(item.size) && item.size > 0) {
+          totalBytes += item.size;
+        }
+      }
+    }
+    els.statToday.textContent = `${count} dosya • ${H.formatBytes(totalBytes) || "0 B"}`;
+  }
+
+  async function pollDisk() {
+    if (!els.diskWidget) return;
+    try {
+      const info = await apiRequest("/api/disk");
+      if (typeof info.total === "number" && info.total > 0 && typeof info.free === "number") {
+        const usedPct = Math.min(100, Math.max(0, Math.round((info.used / info.total) * 100)));
+        els.diskFreeText.textContent = `${H.formatBytes(info.free)} boş`;
+        els.diskBarFill.style.width = `${usedPct}%`;
+        els.diskBarFill.classList.toggle("warn", usedPct >= 85 && usedPct < 95);
+        els.diskBarFill.classList.toggle("crit", usedPct >= 95);
+        els.diskWidget.title = `Disk: ${H.formatBytes(info.free)} boş / ${H.formatBytes(info.total)} toplam (%${usedPct} dolu)`;
+        els.diskWidget.classList.remove("hidden");
+      }
+    } catch (_) {
+      // keep previous disk indicator or stay hidden
+    }
   }
 
   function updateShutdownBanner(pending) {
@@ -344,12 +379,14 @@
   function setAnalyzing(loading) {
     els.analyzeBtn.disabled = loading;
     els.urlInput.disabled = loading;
+    if (els.urlCard) els.urlCard.classList.toggle("is-analyzing", loading);
     els.analyzeSpinner.classList.toggle("hidden", !loading);
     els.analyzeIcon.classList.toggle("hidden", loading);
     els.analyzeBtnText.textContent = loading ? "Analiz ediliyor..." : "Analiz Et";
     if (loading) {
       els.previewCard.classList.add("hidden");
       els.previewSkeleton.classList.remove("hidden");
+      if (window.VDMUI) window.VDMUI.closeRecentUrls();
       announce("Bağlantı analiz ediliyor");
     } else {
       els.previewSkeleton.classList.add("hidden");
@@ -372,7 +409,6 @@
   function resolveInitialHeight(availableHeights, savedHeight) {
     if (savedHeight === undefined || savedHeight === null) return null;
     if (availableHeights.includes(savedHeight)) return savedHeight;
-    // Closest available resolution <= saved preference
     let best = null;
     for (const h of availableHeights) {
       if (h <= savedHeight && (best === null || h > best)) best = h;
@@ -414,7 +450,7 @@
       if (h !== null && filesizes && filesizes[String(h)]) {
         const sub = document.createElement("span");
         sub.className = "chip-sub";
-        sub.textContent = `~${formatBytes(filesizes[String(h)])}`;
+        sub.textContent = `~${H.formatBytes(filesizes[String(h)])}`;
         btn.appendChild(sub);
       }
 
@@ -449,7 +485,7 @@
       els.previewTitle.textContent = fname;
       els.previewUploader.textContent =
         typeof info.filesize === "number" && info.filesize >= 0
-          ? formatBytes(info.filesize)
+          ? H.formatBytes(info.filesize)
           : "Boyut bilinmiyor";
       els.previewDuration.textContent = info.content_type || "application/octet-stream";
       els.previewSite.textContent = "";
@@ -471,7 +507,7 @@
       const prefs = applySavedPrefsToControls();
       els.previewTitle.textContent = info.title || "Başlıksız";
       els.previewUploader.textContent = info.uploader || "";
-      els.previewDuration.textContent = formatDuration(info.duration);
+      els.previewDuration.textContent = H.formatDuration(info.duration);
       els.previewSite.textContent = info.extractor || "";
 
       els.previewFileIcon.classList.add("hidden");
@@ -479,7 +515,7 @@
       els.mediaOptionsWrap.classList.remove("hidden");
       els.fileFilenameBlock.classList.add("hidden");
 
-      if (isSafeHttpUrl(info.thumbnail)) {
+      if (H.isSafeHttpUrl(info.thumbnail)) {
         els.previewThumb.src = info.thumbnail;
         els.previewThumb.classList.remove("hidden");
         els.previewThumbPlaceholder.classList.add("hidden");
@@ -530,6 +566,8 @@
       });
       state.analyzedUrl = url;
       state.info = info;
+      H.addRecentUrl(url, info.title || "");
+      if (window.VDMUI) window.VDMUI.refreshRecentUrls();
       renderPreview(info);
     } catch (err) {
       showToast(err.message || "Analiz başarısız oldu.", "error");
@@ -589,7 +627,7 @@
         method: "POST",
         body: payload,
       });
-      if (created && created.id && !isFile && isSafeHttpUrl(state.info.thumbnail)) {
+      if (created && created.id && !isFile && H.isSafeHttpUrl(state.info.thumbnail)) {
         H.rememberThumbnail(`id:${created.id}`, state.info.thumbnail);
       }
       showToast(schedule ? "İndirme zamanlandı." : "İndirme kuyruğa eklendi.", "success");
@@ -603,7 +641,7 @@
     }
   }
 
-  function updateDocumentTitle(jobs) {
+  function updateOverallProgress(jobs) {
     let dlBytes = 0;
     let totBytes = 0;
     let pctSum = 0;
@@ -623,12 +661,28 @@
 
     if (activeCount === 0) {
       document.title = BASE_TITLE;
+      if (els.overallRingCircle) {
+        els.overallRingCircle.style.strokeDashoffset = String(RING_CIRCUMFERENCE);
+      }
+      if (els.overallRingText) els.overallRingText.textContent = "0%";
+      if (els.overallRingWrap) els.overallRingWrap.classList.remove("live");
       return;
     }
 
-    const overall =
-      totBytes > 0 ? Math.round((dlBytes * 100) / totBytes) : Math.round(pctSum / activeCount);
-    document.title = `(${Math.max(0, Math.min(100, overall))}%) VDM`;
+    const overall = Math.max(
+      0,
+      Math.min(
+        100,
+        totBytes > 0 ? Math.round((dlBytes * 100) / totBytes) : Math.round(pctSum / activeCount)
+      )
+    );
+    document.title = `(${overall}%) VDM`;
+    if (els.overallRingCircle) {
+      const offset = RING_CIRCUMFERENCE * (1 - overall / 100);
+      els.overallRingCircle.style.strokeDashoffset = offset.toFixed(2);
+    }
+    if (els.overallRingText) els.overallRingText.textContent = `${overall}%`;
+    if (els.overallRingWrap) els.overallRingWrap.classList.add("live");
   }
 
   function updateCategoryCounts(jobs) {
@@ -645,10 +699,8 @@
       const cat = H.classifyJob(job);
       if (counts[cat] !== undefined) counts[cat]++;
     }
-    const badges = document.querySelectorAll("[data-cat-count]");
-    for (const el of badges) {
-      const cat = el.dataset.catCount;
-      el.textContent = String(counts[cat] || 0);
+    for (const el of document.querySelectorAll("[data-cat-count]")) {
+      el.textContent = String(counts[el.dataset.catCount] || 0);
     }
   }
 
@@ -679,13 +731,13 @@
 
     els.statActive.textContent = String(active);
     els.statQueued.textContent = String(queued);
-    els.statSpeed.textContent = formatSpeed(totalSpeed);
+    els.statSpeed.textContent = H.formatSpeed(totalSpeed);
     els.statSpeed.classList.toggle("live", totalSpeed > 0);
     els.statCompleted.textContent = String(completed);
     els.tabDownloadsCount.textContent = String(jobs.length);
 
     updateCategoryCounts(jobs);
-    updateDocumentTitle(jobs);
+    updateOverallProgress(jobs);
   }
 
   function setCategory(cat) {
@@ -747,9 +799,9 @@
 
   function buildEmptyIllustration(kind) {
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 120 84");
-    svg.setAttribute("width", "120");
-    svg.setAttribute("height", "84");
+    svg.setAttribute("viewBox", "0 0 140 92");
+    svg.setAttribute("width", "140");
+    svg.setAttribute("height", "92");
     svg.setAttribute("class", "empty-illustration");
     svg.setAttribute("aria-hidden", "true");
 
@@ -761,57 +813,61 @@
 
     if (kind === "downloads") {
       addEl("polygon", {
-        points: "60,8 92,26 92,58 60,76 28,58 28,26",
-        fill: "rgba(0,255,136,0.06)",
+        points: "70,8 106,28 106,64 70,84 34,64 34,28",
+        fill: "currentColor",
+        "fill-opacity": "0.06",
         stroke: "currentColor",
         "stroke-width": "1.6",
-        "stroke-dasharray": "4 3",
+        "stroke-dasharray": "5 3",
       });
       addEl("polygon", {
-        points: "60,18 82,31 82,53 60,66 38,53 38,31",
-        fill: "rgba(0,255,136,0.08)",
+        points: "70,18 96,33 96,59 70,74 44,59 44,33",
+        fill: "currentColor",
+        "fill-opacity": "0.1",
         stroke: "currentColor",
         "stroke-width": "1.5",
       });
       addEl("path", {
-        d: "M60 28v22m0 0l-9-9m9 9l9-9M48 56h24",
+        d: "M70 30v24m0 0l-10-10m10 10l10-10M56 62h28",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "2.2",
+        "stroke-width": "2.3",
         "stroke-linecap": "round",
         "stroke-linejoin": "round",
       });
     } else if (kind === "search") {
       addEl("circle", {
-        cx: "54",
-        cy: "40",
-        r: "20",
-        fill: "rgba(0,255,136,0.07)",
+        cx: "62",
+        cy: "44",
+        r: "22",
+        fill: "currentColor",
+        "fill-opacity": "0.08",
         stroke: "currentColor",
         "stroke-width": "1.8",
       });
       addEl("path", {
-        d: "M69 55l14 14M47 40h14",
+        d: "M78 60l16 16M54 44h16",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "2.2",
+        "stroke-width": "2.3",
         "stroke-linecap": "round",
       });
     } else {
       addEl("circle", {
-        cx: "60",
-        cy: "42",
-        r: "24",
-        fill: "rgba(0,255,136,0.06)",
+        cx: "70",
+        cy: "46",
+        r: "26",
+        fill: "currentColor",
+        "fill-opacity": "0.06",
         stroke: "currentColor",
         "stroke-width": "1.7",
         "stroke-dasharray": "5 3",
       });
       addEl("path", {
-        d: "M60 28v15l10 6",
+        d: "M70 30v17l11 7",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "2.1",
+        "stroke-width": "2.2",
         "stroke-linecap": "round",
         "stroke-linejoin": "round",
       });
@@ -835,8 +891,7 @@
     if (kind === "downloads") {
       title.textContent = "İndirme kuyruğu hazır";
       sub.textContent = "Başlamak için yukarıya bir video, oynatma listesi veya dosya bağlantısı yapıştırın.";
-      wrap.appendChild(title);
-      wrap.appendChild(sub);
+      wrap.append(title, sub);
 
       const hints = document.createElement("div");
       hints.className = "empty-hints";
@@ -845,22 +900,20 @@
       hint1.className = "empty-hint-pill";
       const k1 = document.createElement("kbd");
       k1.textContent = "Ctrl+V";
-      hint1.appendChild(k1);
-      hint1.appendChild(document.createTextNode("Herhangi bir yerde yapıştırıp analiz et"));
+      hint1.append(k1, document.createTextNode("Herhangi bir yerde yapıştırıp analiz et"));
 
       const hint2 = document.createElement("span");
       hint2.className = "empty-hint-pill";
-      hint2.appendChild(H.createIcon("ic-link"));
-      hint2.appendChild(document.createTextNode("Bağlantıyı pencereye sürükleyip bırak"));
+      const k2 = document.createElement("kbd");
+      k2.textContent = "Ctrl+K";
+      hint2.append(k2, document.createTextNode("Komut paleti ile hızlı işlem"));
 
-      hints.appendChild(hint1);
-      hints.appendChild(hint2);
+      hints.append(hint1, hint2);
       wrap.appendChild(hints);
     } else if (kind === "search") {
       title.textContent = "Eşleşen indirme bulunamadı";
       sub.textContent = "Seçili kategori veya arama filtresiyle eşleşen bir kayıt yok.";
-      wrap.appendChild(title);
-      wrap.appendChild(sub);
+      wrap.append(title, sub);
 
       const resetBtn = document.createElement("button");
       resetBtn.type = "button";
@@ -875,8 +928,7 @@
     } else if (kind === "history-search") {
       title.textContent = "Geçmişte eşleşme bulunamadı";
       sub.textContent = "Arama ifadesiyle eşleşen bir indirme kaydı yok.";
-      wrap.appendChild(title);
-      wrap.appendChild(sub);
+      wrap.append(title, sub);
 
       const resetBtn = document.createElement("button");
       resetBtn.type = "button";
@@ -891,8 +943,7 @@
     } else {
       title.textContent = "İndirme geçmişi boş";
       sub.textContent = "Tamamlanan tüm indirmeleriniz burada listelenir.";
-      wrap.appendChild(title);
-      wrap.appendChild(sub);
+      wrap.append(title, sub);
     }
 
     return wrap;
@@ -917,7 +968,24 @@
     return btn;
   }
 
-  function rebuildJobActions(row, job) {
+  function createCheckDrawSvg() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", "M5 13l4 4L19 7");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("class", "check-draw-path");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function rebuildJobActions(row, job, playable) {
     const actions = row.actions;
     actions.replaceChildren();
     const id = job.id;
@@ -935,6 +1003,13 @@
       actions.appendChild(makeActionBtn("ic-stop", "İptal", "btn-icon btn-icon-danger", () => cancelJob(id), true));
     } else {
       if (job.status === "finished") {
+        if (playable) {
+          actions.appendChild(
+            makeActionBtn("ic-play", "Oynat", "btn btn-primary btn-sm", () => {
+              if (window.VDMPlayer) window.VDMPlayer.openById(id);
+            })
+          );
+        }
         actions.appendChild(makeActionBtn("ic-folder", "Klasörde Göster", "btn btn-secondary btn-sm", () => openInExplorer(id)));
       }
       if (job.status === "error" || job.status === "cancelled") {
@@ -943,6 +1018,7 @@
       actions.appendChild(makeActionBtn("ic-trash", "Kaldır", "btn-icon", () => deleteJob(id), true));
     }
     row.lastActionStatus = job.status;
+    row.lastPlayable = playable;
   }
 
   function createJobRow(job) {
@@ -981,8 +1057,13 @@
 
     const catIconWrap = document.createElement("span");
     catIconWrap.className = "job-cat-icon";
-    media.appendChild(thumb);
-    media.appendChild(catIconWrap);
+
+    const playHint = document.createElement("span");
+    playHint.className = "job-media-play-hint";
+    playHint.setAttribute("aria-hidden", "true");
+    playHint.appendChild(H.createIcon("ic-play"));
+
+    media.append(thumb, catIconWrap, playHint);
     grid.appendChild(media);
 
     const body = document.createElement("div");
@@ -998,19 +1079,23 @@
     titleEl.className = "job-title";
     titleWrap.appendChild(titleEl);
 
+    const subRow = document.createElement("div");
+    subRow.className = "job-sub-row";
+
+    const domainChip = document.createElement("span");
+    domainChip.className = "job-domain-chip hidden";
     const subEl = document.createElement("div");
     subEl.className = "job-sub";
-    titleWrap.appendChild(subEl);
+    subRow.append(domainChip, subEl);
+    titleWrap.appendChild(subRow);
 
     const badge = document.createElement("span");
     badge.className = "status-badge";
     const badgeIconWrap = document.createElement("span");
     const badgeText = document.createElement("span");
-    badge.appendChild(badgeIconWrap);
-    badge.appendChild(badgeText);
+    badge.append(badgeIconWrap, badgeText);
 
-    head.appendChild(titleWrap);
-    head.appendChild(badge);
+    head.append(titleWrap, badge);
     body.appendChild(head);
 
     const track = document.createElement("div");
@@ -1033,16 +1118,24 @@
     mEta.className = "metric-eta hidden";
     const mSize = document.createElement("span");
     mSize.className = "metric-size hidden";
+
+    const mConnWrap = document.createElement("span");
+    mConnWrap.className = "metric-conn-wrap hidden";
+    const mPips = document.createElement("span");
+    mPips.className = "segment-pips";
+    mPips.setAttribute("aria-hidden", "true");
     const mConn = document.createElement("span");
-    mConn.className = "metric-conn hidden";
-    metrics.append(mPct, mSpeed, mEta, mSize, mConn);
+    mConn.className = "metric-conn";
+    mConnWrap.append(mPips, mConn);
+
+    metrics.append(mPct, mSpeed, mEta, mSize, mConnWrap);
 
     const right = document.createElement("div");
     right.className = "job-right";
 
     const sparkWrap = document.createElement("div");
     sparkWrap.className = "job-spark-wrap idle";
-    const spark = H.createSparklineSvg(74, 24, "sparkline-svg");
+    const spark = H.createSparklineSvg(78, 24, "sparkline-svg");
     sparkWrap.appendChild(spark.svg);
 
     const actions = document.createElement("div");
@@ -1073,7 +1166,11 @@
       if (e.target.closest("button, a, input")) return;
       const latest = state.jobs.find((j) => j.id === job.id);
       if (latest && latest.status === "finished") {
-        openInExplorer(job.id);
+        if (H.isPlayableMedia(latest) && window.VDMPlayer) {
+          window.VDMPlayer.openById(job.id);
+        } else {
+          openInExplorer(job.id);
+        }
       }
     });
 
@@ -1085,6 +1182,7 @@
       thumb,
       catIconWrap,
       titleEl,
+      domainChip,
       subEl,
       badge,
       badgeIconWrap,
@@ -1094,6 +1192,8 @@
       mSpeed,
       mEta,
       mSize,
+      mConnWrap,
+      mPips,
       mConn,
       sparkWrap,
       spark,
@@ -1102,12 +1202,15 @@
       lastCategory: null,
       lastStatus: null,
       lastActionStatus: null,
+      lastPlayable: null,
       lastThumb: null,
+      lastConnCount: -1,
     };
   }
 
   function updateJobRow(row, job) {
     const category = H.classifyJob(job);
+    const playable = H.isPlayableMedia(job);
     const thumbUrl = job.kind !== "file" ? H.getRememberedThumbnail(job.id, job.url) : null;
 
     if (row.lastCategory !== category) {
@@ -1142,6 +1245,14 @@
       row.cb.setAttribute("aria-label", `Seç: ${fullTitle}`);
     }
 
+    const domain = H.extractDomain(job.url);
+    if (domain) {
+      if (row.domainChip.textContent !== domain) row.domainChip.textContent = domain;
+      row.domainChip.classList.remove("hidden");
+    } else {
+      row.domainChip.classList.add("hidden");
+    }
+
     let subText;
     if (job.kind === "file") {
       const catLabel = (H.CATEGORY_META[category] && H.CATEGORY_META[category].label) || "Dosya";
@@ -1157,7 +1268,9 @@
       row.subEl.textContent = subText;
     }
 
-    if (row.lastStatus !== job.status) {
+    row.card.classList.toggle("is-playable", playable);
+
+    if (row.lastStatus !== job.status || row.lastPlayable !== playable) {
       row.card.classList.remove(
         "status-row-queued",
         "status-row-downloading",
@@ -1169,7 +1282,12 @@
         "status-row-cancelled"
       );
       row.card.classList.add(`status-row-${job.status}`);
-      row.card.title = job.status === "finished" ? "Klasörde açmak için çift tıklayın" : "";
+      row.card.title =
+        job.status === "finished"
+          ? playable
+            ? "Oynatmak için çift tıklayın"
+            : "Klasörde açmak için çift tıklayın"
+          : "";
       row.badge.className = `status-badge status-${job.status}`;
       row.badgeIconWrap.replaceChildren(H.createIcon(STATUS_ICONS[job.status] || "ic-file"));
       row.badgeText.textContent = STATUS_LABELS[job.status] || job.status;
@@ -1207,14 +1325,14 @@
     if (row.mPct.textContent !== pctText) row.mPct.textContent = pctText;
 
     if (job.status === "downloading" && job.speed) {
-      row.mSpeed.textContent = formatSpeed(job.speed);
+      row.mSpeed.textContent = H.formatSpeed(job.speed);
       row.mSpeed.classList.remove("hidden");
     } else {
       row.mSpeed.classList.add("hidden");
     }
 
     if (job.status === "downloading" && typeof job.eta === "number") {
-      row.mEta.textContent = `Kalan: ${formatDuration(job.eta)}`;
+      row.mEta.textContent = `Kalan: ${H.formatDuration(job.eta)}`;
       row.mEta.classList.remove("hidden");
     } else {
       row.mEta.classList.add("hidden");
@@ -1223,18 +1341,28 @@
     if (job.total_bytes || job.downloaded_bytes) {
       row.mSize.textContent =
         job.total_bytes && job.status !== "finished"
-          ? formatSizePair(job.downloaded_bytes || 0, job.total_bytes)
-          : formatBytes(job.total_bytes || job.downloaded_bytes);
+          ? H.formatSizePair(job.downloaded_bytes || 0, job.total_bytes)
+          : H.formatBytes(job.total_bytes || job.downloaded_bytes);
       row.mSize.classList.remove("hidden");
     } else {
       row.mSize.classList.add("hidden");
     }
 
     if (job.kind === "file" && job.status === "downloading" && job.connections > 0) {
-      row.mConn.textContent = `${job.connections} bağlantı`;
-      row.mConn.classList.remove("hidden");
+      const connCount = Math.min(16, Math.max(1, Number(job.connections) || 0));
+      if (row.lastConnCount !== connCount) {
+        row.mPips.replaceChildren();
+        for (let i = 0; i < connCount; i++) {
+          const pip = document.createElement("span");
+          pip.className = "seg-pip";
+          row.mPips.appendChild(pip);
+        }
+        row.lastConnCount = connCount;
+      }
+      row.mConn.textContent = `${job.connections} parça`;
+      row.mConnWrap.classList.remove("hidden");
     } else {
-      row.mConn.classList.add("hidden");
+      row.mConnWrap.classList.add("hidden");
     }
 
     const samples = state.jobSpeedHistory.get(job.id);
@@ -1251,8 +1379,8 @@
       row.errBox.classList.add("hidden");
     }
 
-    if (row.lastActionStatus !== job.status) {
-      rebuildJobActions(row, job);
+    if (row.lastActionStatus !== job.status || row.lastPlayable !== playable) {
+      rebuildJobActions(row, job, playable);
     }
 
     const isSelected = state.selectedJobIds.has(job.id);
@@ -1339,7 +1467,6 @@
     const visibleSet = new Set(state.visibleJobIds);
     const allJobIdSet = new Set(state.jobs.map((j) => j.id));
 
-    // Prune stale selections and speed history for deleted jobs
     for (const selId of Array.from(state.selectedJobIds)) {
       if (!allJobIdSet.has(selId)) state.selectedJobIds.delete(selId);
     }
@@ -1347,7 +1474,6 @@
       if (!allJobIdSet.has(histId)) state.jobSpeedHistory.delete(histId);
     }
 
-    // Remove rows that are no longer visible
     for (const [id, row] of Array.from(jobRows.entries())) {
       if (!visibleSet.has(id)) {
         jobRows.delete(id);
@@ -1373,8 +1499,9 @@
 
     if (existingEmpty) existingEmpty.remove();
 
-    // Update or create rows in sorted order without detaching unchanged positions
     let cursor = els.jobsList.firstElementChild;
+    let burstTarget = null;
+
     for (const job of visible) {
       while (cursor && cursor.classList.contains("row-leave")) {
         cursor = cursor.nextElementSibling;
@@ -1391,6 +1518,11 @@
         row.card.classList.remove("row-celebrate");
         void row.card.offsetWidth;
         row.card.classList.add("row-celebrate");
+        row.badgeIconWrap.replaceChildren(createCheckDrawSvg());
+        row.badge.classList.remove("check-draw");
+        void row.badge.offsetWidth;
+        row.badge.classList.add("check-draw");
+        if (!burstTarget) burstTarget = row.card;
       }
 
       if (row.card !== cursor) {
@@ -1398,6 +1530,10 @@
       } else {
         cursor = cursor.nextElementSibling;
       }
+    }
+
+    if (newlyFinishedIds && newlyFinishedIds.size > 0 && window.VDMUI) {
+      window.VDMUI.triggerCompletionBurst(burstTarget);
     }
 
     updateBulkBar();
@@ -1439,6 +1575,7 @@
       state.jobs = jobs;
       updateStats(jobs);
       renderJobs(newlyFinishedIds.size > 0 ? newlyFinishedIds : null);
+      syncMediaLibrary();
 
       if (newlyFinishedIds.size > 0) {
         H.playCompletionChime();
@@ -1448,7 +1585,8 @@
             : `${newlyFinishedIds.size} indirme tamamlandı.`;
         showToast(msg, "success");
         announce(msg);
-        if (state.activeTab === "history") loadHistory();
+        loadHistory();
+        pollDisk();
       }
     } catch (_) {
       // ignore transient poll errors
@@ -1606,9 +1744,13 @@
       state.historyItems = Array.isArray(items) ? items : [];
       els.tabHistoryCount.textContent = String(state.historyItems.length);
       els.tabHistoryCount.classList.toggle("hidden", state.historyItems.length === 0);
+      updateTodayStats();
+      syncMediaLibrary();
       renderHistory();
     } catch (err) {
-      showToast(err.message || "Geçmiş yüklenemedi.", "error");
+      if (state.activeTab === "history") {
+        showToast(err.message || "Geçmiş yüklenemedi.", "error");
+      }
     }
   }
 
@@ -1628,10 +1770,13 @@
       return;
     }
 
+    const frag = document.createDocumentFragment();
     for (const item of items) {
+      const playable = H.isPlayableMedia(item);
       const card = document.createElement("div");
-      card.className = "history-card";
+      card.className = `history-card${playable ? " is-playable" : ""}`;
       card.setAttribute("role", "listitem");
+      if (playable) card.title = "Oynatmak için çift tıklayın";
 
       const inner = document.createElement("div");
       inner.className = "history-row-inner";
@@ -1639,8 +1784,38 @@
       const category = H.classifyJob(item);
       const media = document.createElement("div");
       media.className = `job-media cat-${category}`;
+
+      const thumbUrl = item.kind !== "file" ? H.getRememberedThumbnail(item.id, item.url) : null;
+      const iconWrap = document.createElement("span");
+      iconWrap.className = "job-cat-icon";
       const iconId = (H.CATEGORY_META[category] && H.CATEGORY_META[category].icon) || "ic-file";
-      media.appendChild(H.createIcon(iconId));
+      iconWrap.appendChild(H.createIcon(iconId));
+
+      if (thumbUrl) {
+        const img = document.createElement("img");
+        img.className = "job-thumb";
+        img.src = thumbUrl;
+        img.alt = "";
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.addEventListener("error", () => {
+          img.remove();
+          media.classList.remove("has-thumb");
+          iconWrap.classList.remove("hidden");
+        });
+        media.classList.add("has-thumb");
+        iconWrap.classList.add("hidden");
+        media.appendChild(img);
+      }
+
+      media.appendChild(iconWrap);
+      if (playable) {
+        const ph = document.createElement("span");
+        ph.className = "job-media-play-hint";
+        ph.setAttribute("aria-hidden", "true");
+        ph.appendChild(H.createIcon("ic-play"));
+        media.appendChild(ph);
+      }
       inner.appendChild(media);
 
       const titleWrap = document.createElement("div");
@@ -1652,6 +1827,17 @@
       title.title = item.title || item.url;
       titleWrap.appendChild(title);
 
+      const subRow = document.createElement("div");
+      subRow.className = "job-sub-row";
+
+      const dom = H.extractDomain(item.url);
+      if (dom) {
+        const dChip = document.createElement("span");
+        dChip.className = "job-domain-chip";
+        dChip.textContent = dom;
+        subRow.appendChild(dChip);
+      }
+
       const sub = document.createElement("div");
       sub.className = "job-sub";
       const typeLabel =
@@ -1662,16 +1848,25 @@
           : formatHeightLabel(item.height);
       const parts = [
         typeLabel,
-        item.size ? formatBytes(item.size) : null,
-        formatDate(item.date),
+        item.size ? H.formatBytes(item.size) : null,
+        H.formatDate(item.date),
       ].filter(Boolean);
       sub.textContent = parts.join(" • ");
-      titleWrap.appendChild(sub);
+      subRow.appendChild(sub);
+      titleWrap.appendChild(subRow);
 
       inner.appendChild(titleWrap);
 
       const actions = document.createElement("div");
       actions.className = "history-actions";
+
+      if (playable) {
+        actions.appendChild(
+          makeActionBtn("ic-play", "Oynat", "btn btn-primary btn-sm", () => {
+            if (window.VDMPlayer) window.VDMPlayer.openById(item.id);
+          })
+        );
+      }
 
       if (item.id && item.path) {
         actions.appendChild(
@@ -1681,7 +1876,7 @@
         );
       }
 
-      if (isSafeHttpUrl(item.url)) {
+      if (H.isSafeHttpUrl(item.url)) {
         actions.appendChild(
           makeActionBtn("ic-refresh", "Tekrar Analiz Et", "btn-icon", () => {
             els.urlInput.value = item.url;
@@ -1693,8 +1888,17 @@
 
       inner.appendChild(actions);
       card.appendChild(inner);
-      els.historyList.appendChild(card);
+
+      if (playable) {
+        card.addEventListener("dblclick", (e) => {
+          if (e.target.closest("button, a, input")) return;
+          if (window.VDMPlayer) window.VDMPlayer.openById(item.id);
+        });
+      }
+
+      frag.appendChild(card);
     }
+    els.historyList.appendChild(frag);
   }
 
   async function clearHistory() {
@@ -1735,9 +1939,7 @@
     try {
       const cfg = await apiRequest("/api/settings");
       updateShutdownBanner(Boolean(cfg.shutdown_pending));
-    } catch (_) {
-      // ignore transient poll errors
-    }
+    } catch (_) {}
   }
 
   async function abortShutdown() {
@@ -1798,6 +2000,7 @@
         },
       });
       showToast("Ayarlar kaydedildi.", "success");
+      pollDisk();
     } catch (err) {
       showToast(err.message || "Ayarlar kaydedilemedi.", "error");
     }
@@ -1880,7 +2083,6 @@
         for (const offer of offers) showOfferToast(offer);
       }
     } catch (_) {
-      // ignore transient poll errors
     } finally {
       state.pollingOffers = false;
     }
@@ -1917,7 +2119,7 @@
     document.body.replaceChildren(screen);
   }
 
-  function switchTab(tab) {
+  function applyTabSwitch(tab) {
     state.activeTab = tab;
     for (const btn of els.tabBtns) {
       const active = btn.dataset.tab === tab;
@@ -1925,12 +2127,72 @@
       btn.setAttribute("aria-selected", active ? "true" : "false");
     }
     els.panelDownloads.classList.toggle("hidden", tab !== "downloads");
+    if (els.panelLibrary) els.panelLibrary.classList.toggle("hidden", tab !== "library");
     els.panelBrowser.classList.toggle("hidden", tab !== "browser");
     els.panelHistory.classList.toggle("hidden", tab !== "history");
     els.panelSettings.classList.toggle("hidden", tab !== "settings");
+  }
 
-    if (tab === "history") loadHistory();
+  function switchTab(tab) {
+    if (state.activeTab === tab) return;
+    const doSwitch = () => applyTabSwitch(tab);
+    if (window.VDMUI) window.VDMUI.runViewTransition(doSwitch);
+    else doSwitch();
+
+    if (tab === "history" || tab === "library") loadHistory();
     if (tab === "settings") loadSettings();
+  }
+
+  function getDownloadsForPalette() {
+    const seen = new Set();
+    const out = [];
+
+    for (const job of state.jobs) {
+      const key = H.normalizePathKey(job.filename) || job.id;
+      seen.add(key);
+      const playable = H.isPlayableMedia(job);
+      out.push({
+        group: "İndirmeler",
+        title: job.title || job.url,
+        sub: playable
+          ? `Oynat • ${H.getPlayableExt(job).toUpperCase()}`
+          : STATUS_LABELS[job.status] || job.status,
+        icon: playable ? "ic-play" : (H.CATEGORY_META[H.classifyJob(job)] || {}).icon || "ic-file",
+        run: () => {
+          if (playable && window.VDMPlayer) {
+            window.VDMPlayer.openById(job.id);
+          } else {
+            switchTab("downloads");
+            const row = jobRows.get(job.id);
+            if (row && row.card) {
+              row.card.scrollIntoView({ behavior: "smooth", block: "center" });
+              row.card.focus();
+            }
+          }
+        },
+      });
+    }
+
+    for (const item of state.historyItems) {
+      const key = H.normalizePathKey(item.path) || item.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const playable = H.isPlayableMedia(item);
+      out.push({
+        group: "Geçmiş",
+        title: item.title || item.url,
+        sub: playable ? `Oynat • ${H.getPlayableExt(item).toUpperCase()}` : "Geçmiş kaydı",
+        icon: playable ? "ic-play" : "ic-history",
+        run: () => {
+          if (playable && window.VDMPlayer) {
+            window.VDMPlayer.openById(item.id);
+          } else if (item.id && item.path) {
+            openInExplorer(item.id);
+          }
+        },
+      });
+    }
+    return out;
   }
 
   // External integration hooks called by desktop.py
@@ -1938,7 +2200,7 @@
     if (typeof url !== "string" || !url.trim()) return;
     const trimmed = url.trim();
     els.urlInput.value = trimmed;
-    if (typeof referer === "string" && isSafeHttpUrl(referer.trim())) {
+    if (typeof referer === "string" && H.isSafeHttpUrl(referer.trim())) {
       state.pendingRefererUrl = trimmed;
       state.pendingReferer = referer.trim();
     } else {
@@ -1953,9 +2215,9 @@
     window.vdmExternalAnalyze(url, null);
   };
 
-  // Global Ctrl+V paste-to-analyze when focus is outside editable inputs
+  // Global Ctrl+V paste-to-analyze
   document.addEventListener("paste", (e) => {
-    if (isEditableTarget(document.activeElement)) return;
+    if (anyOverlayOpen() || isEditableTarget(document.activeElement)) return;
     const text = e.clipboardData ? e.clipboardData.getData("text") : "";
     const url = H.extractUrlFromText(text);
     if (!url) return;
@@ -1965,7 +2227,7 @@
     handleAnalyze();
   });
 
-  // Global Drag & Drop of links/text onto the window
+  // Global Drag & Drop
   function hasDropText(dt) {
     if (!dt || !dt.types) return false;
     const types = Array.from(dt.types);
@@ -2013,6 +2275,7 @@
 
   // Global Keyboard Shortcuts
   document.addEventListener("keydown", (e) => {
+    if (anyOverlayOpen()) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
@@ -2029,6 +2292,12 @@
       if (state.activeTab === "history") {
         els.historySearch.focus();
         els.historySearch.select();
+      } else if (state.activeTab === "library") {
+        const libSearch = document.getElementById("library-search");
+        if (libSearch) {
+          libSearch.focus();
+          libSearch.select();
+        }
       } else {
         switchTab("downloads");
         els.downloadsSearch.focus();
@@ -2048,15 +2317,20 @@
 
     if (isEditableTarget(document.activeElement)) return;
 
-    const focusedCard = document.activeElement && document.activeElement.closest
-      ? document.activeElement.closest(".job-card[data-job-id]")
-      : null;
+    const focusedCard =
+      document.activeElement && document.activeElement.closest
+        ? document.activeElement.closest(".job-card[data-job-id]")
+        : null;
 
     if (e.key === "Enter" && focusedCard && document.activeElement === focusedCard) {
       const focusedJob = state.jobs.find((j) => j.id === focusedCard.dataset.jobId);
       if (focusedJob && focusedJob.status === "finished") {
         e.preventDefault();
-        openInExplorer(focusedJob.id);
+        if (H.isPlayableMedia(focusedJob) && window.VDMPlayer) {
+          window.VDMPlayer.openById(focusedJob.id);
+        } else {
+          openInExplorer(focusedJob.id);
+        }
       }
       return;
     }
@@ -2179,6 +2453,9 @@
     renderJobs();
   });
 
+  if (els.viewListBtn) els.viewListBtn.addEventListener("click", () => setViewMode("list"));
+  if (els.viewGridBtn) els.viewGridBtn.addEventListener("click", () => setViewMode("grid"));
+
   els.historySearch.addEventListener("input", () => {
     state.searchHistory = els.historySearch.value;
     renderHistory();
@@ -2222,12 +2499,46 @@
     openInAppBrowser(chip.dataset.url);
   });
 
-  // Init
+  // Init Player & UI modules
+  if (window.VDMPlayer) {
+    window.VDMPlayer.init({
+      apiRequest,
+      showToast,
+      openInExplorer,
+    });
+  }
+
+  if (window.VDMUI) {
+    window.VDMUI.init({
+      switchTab,
+      pauseAll: pauseAllJobs,
+      resumeAll: resumeAllJobs,
+      openFolder: openDownloadFolder,
+      focusUrl: () => {
+        els.urlInput.focus();
+        els.urlInput.select();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      },
+      playLatest: () => window.VDMPlayer && window.VDMPlayer.openLatest(),
+      toggleViewMode: () => setViewMode(state.viewMode === "grid" ? "list" : "grid"),
+      onSelectRecentUrl: (url) => {
+        els.urlInput.value = url;
+        handleAnalyze();
+      },
+      getDownloadsForPalette,
+    });
+  }
+
+  // Boot
+  setViewMode(state.viewMode, false);
   applySavedPrefsToControls();
   loadSettings();
+  loadHistory();
   pollJobs();
   pollOffers();
+  pollDisk();
   setInterval(pollJobs, 1000);
   setInterval(pollOffers, 1500);
   setInterval(pollShutdownStatus, 5000);
+  setInterval(pollDisk, 30000);
 })();

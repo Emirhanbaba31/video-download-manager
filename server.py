@@ -20,6 +20,7 @@ import yt_dlp
 
 import desktop
 import engine_aria2
+import titlebar
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -76,6 +77,24 @@ MIME_OVERRIDES = {
     ".png": "image/png",
     ".ico": "image/x-icon",
 }
+
+MEDIA_MIME_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".mov": "video/quicktime",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".opus": "audio/ogg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+}
+MEDIA_CHUNK_SIZE = 256 * 1024
+RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
 
 settings_lock = threading.Lock()
 history_lock = threading.Lock()
@@ -1291,6 +1310,45 @@ def request_shutdown():
             pass
 
 
+def resolve_media_path(item_id):
+    if not isinstance(item_id, str) or not item_id or "\x00" in item_id:
+        return None, None, (400, "Geçersiz kimlik.")
+
+    target_path = None
+    with jobs_lock:
+        job = jobs.get(item_id)
+        if job and job.get("status") == "finished":
+            target_path = job.get("filename")
+
+    if not target_path:
+        with history_lock:
+            for item in reversed(history):
+                if item.get("id") == item_id:
+                    target_path = item.get("path")
+                    break
+
+    if not target_path or not isinstance(target_path, str):
+        return None, None, (404, "Medya dosyası bulunamadı.")
+
+    try:
+        dl_dir = Path(get_settings()["download_dir"]).resolve()
+        resolved = Path(target_path).resolve()
+    except OSError:
+        return None, None, (404, "Dosya yolu çözümlenemedi.")
+
+    if resolved == dl_dir or not resolved.is_relative_to(dl_dir):
+        return None, None, (403, "Dosya indirme klasörü dışında.")
+
+    if not resolved.exists() or not resolved.is_file():
+        return None, None, (404, "Medya dosyası diskte bulunamadı.")
+
+    ctype = MEDIA_MIME_TYPES.get(resolved.suffix.lower())
+    if not ctype:
+        return None, None, (403, "Desteklenmeyen medya uzantısı.")
+
+    return resolved, ctype, None
+
+
 class VDMHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1346,18 +1404,27 @@ class VDMHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON nesnesi bekleniyor.")
         return parsed
 
-    def serve_static(self, url_path):
+    def serve_static(self, url_path, head_only=False):
         rel = "index.html" if url_path == "/" else urllib.parse.unquote(url_path).lstrip("/")
         if "\x00" in rel or os.path.isabs(rel):
-            self.send_json(403, {"error": "Erişim reddedildi."})
+            if head_only:
+                self.send_head_only(403)
+            else:
+                self.send_json(403, {"error": "Erişim reddedildi."})
             return
 
         target = (STATIC_DIR / rel).resolve()
         if not target.is_relative_to(STATIC_DIR):
-            self.send_json(403, {"error": "Erişim reddedildi."})
+            if head_only:
+                self.send_head_only(403)
+            else:
+                self.send_json(403, {"error": "Erişim reddedildi."})
             return
         if not target.is_file():
-            self.send_json(404, {"error": "Dosya bulunamadı."})
+            if head_only:
+                self.send_head_only(404)
+            else:
+                self.send_json(404, {"error": "Dosya bulunamadı."})
             return
 
         ext = target.suffix.lower()
@@ -1367,13 +1434,140 @@ class VDMHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
+
+    def send_head_only(self, status, extra_headers=None):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+
+    def handle_media(self, media_id, head_only=False):
+        resolved, ctype, err = resolve_media_path(media_id)
+        if err:
+            status, msg = err
+            if head_only:
+                self.send_head_only(status)
+            else:
+                self.send_json(status, {"error": msg})
+            return
+
+        try:
+            file_size = resolved.stat().st_size
+        except OSError:
+            if head_only:
+                self.send_head_only(404)
+            else:
+                self.send_json(404, {"error": "Dosya okunamadı."})
+            return
+
+        range_header = self.headers.get("Range")
+        start = 0
+        end = file_size - 1
+        status_code = 200
+
+        if range_header is not None:
+            m = RANGE_HEADER_RE.match(range_header.strip())
+            if not m:
+                self.send_head_only(416, {"Content-Range": f"bytes */{file_size}"})
+                return
+            start_s, end_s = m.groups()
+            if (not start_s and not end_s) or file_size == 0:
+                self.send_head_only(416, {"Content-Range": f"bytes */{file_size}"})
+                return
+            if not start_s:
+                suffix = int(end_s)
+                if suffix <= 0:
+                    self.send_head_only(416, {"Content-Range": f"bytes */{file_size}"})
+                    return
+                start = max(0, file_size - suffix)
+                end = file_size - 1
+            elif not end_s:
+                start = int(start_s)
+                if start >= file_size:
+                    self.send_head_only(416, {"Content-Range": f"bytes */{file_size}"})
+                    return
+                end = file_size - 1
+            else:
+                start = int(start_s)
+                end = int(end_s)
+                if start > end or start >= file_size:
+                    self.send_head_only(416, {"Content-Range": f"bytes */{file_size}"})
+                    return
+                end = min(end, file_size - 1)
+            status_code = 206
+
+        length = 0 if file_size == 0 else (end - start + 1)
+
+        try:
+            self.send_response(status_code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            if status_code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+            if head_only or length == 0:
+                return
+
+            remaining = length
+            with open(resolved, "rb") as fh:
+                if start > 0:
+                    fh.seek(start)
+                while remaining > 0:
+                    chunk = fh.read(min(MEDIA_CHUNK_SIZE, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
+            return
+
+    def handle_get_disk(self):
+        dl_dir = Path(get_settings()["download_dir"])
+        try:
+            os.makedirs(dl_dir, exist_ok=True)
+            target = dl_dir
+        except OSError:
+            target = dl_dir
+            while not target.exists() and target.parent != target:
+                target = target.parent
+        try:
+            usage = shutil.disk_usage(str(target))
+        except OSError as exc:
+            self.send_json(500, {"error": f"Disk bilgisi alınamadı: {exc}"})
+            return
+        self.send_json(200, {"total": usage.total, "used": usage.used, "free": usage.free})
+
+    def do_HEAD(self):
+        try:
+            path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/media/"):
+                media_id = urllib.parse.unquote(path[len("/media/"):])
+                if not media_id or "/" in media_id:
+                    self.send_head_only(404)
+                    return
+                self.handle_media(media_id, head_only=True)
+            elif path.startswith("/api/"):
+                self.send_head_only(404)
+            else:
+                self.serve_static(path, head_only=True)
+        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            self.send_head_only(500)
 
     def do_GET(self):
         try:
             path = urllib.parse.urlsplit(self.path).path
             if path == "/api/ping":
-                self.send_json(200, {"ok": True, "app": "VDM", "version": "2.0.0"})
+                self.send_json(200, {"ok": True, "app": "VDM", "version": "2.1.0"})
             elif path == "/api/settings":
                 payload = get_settings()
                 payload["aria2_available"] = bool(ARIA2C)
@@ -1381,6 +1575,8 @@ class VDMHandler(BaseHTTPRequestHandler):
                 with scheduler_lock:
                     payload["shutdown_pending"] = shutdown_pending
                 self.send_json(200, payload)
+            elif path == "/api/disk":
+                self.handle_get_disk()
             elif path == "/api/jobs":
                 with jobs_lock:
                     ordered = sorted(
@@ -1397,10 +1593,18 @@ class VDMHandler(BaseHTTPRequestHandler):
             elif path == "/api/offers":
                 payload = desktop_ctrl.pop_offers() if desktop_ctrl is not None else []
                 self.send_json(200, payload)
+            elif path.startswith("/media/"):
+                media_id = urllib.parse.unquote(path[len("/media/"):])
+                if not media_id or "/" in media_id:
+                    self.send_json(404, {"error": "Medya bulunamadı."})
+                    return
+                self.handle_media(media_id, head_only=False)
             elif path.startswith("/api/"):
                 self.send_json(404, {"error": "Uç nokta bulunamadı."})
             else:
                 self.serve_static(path)
+        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
+            return
         except Exception as exc:
             self.send_json(500, {"error": f"Sunucu hatası: {exc}"})
 
@@ -1434,6 +1638,8 @@ class VDMHandler(BaseHTTPRequestHandler):
                 self.handle_abort_shutdown()
             elif path == "/api/open":
                 self.handle_open_file(body)
+            elif path == "/api/open-file":
+                self.handle_open_media_file(body)
             elif path == "/api/open-folder":
                 self.handle_open_folder()
             elif path == "/api/open-extension-folder":
@@ -1907,6 +2113,15 @@ class VDMHandler(BaseHTTPRequestHandler):
         subprocess.Popen(["explorer", "/select,", str(resolved)])
         self.send_json(200, {"ok": True})
 
+    def handle_open_media_file(self, body):
+        resolved, _, err = resolve_media_path(body.get("id"))
+        if err:
+            status, msg = err
+            self.send_json(status, {"error": msg})
+            return
+        os.startfile(str(resolved))
+        self.send_json(200, {"ok": True})
+
     def handle_open_folder(self):
         dl_dir = get_settings()["download_dir"]
         os.makedirs(dl_dir, exist_ok=True)
@@ -1973,6 +2188,7 @@ def main():
         background_color="#000000",
         hidden=start_minimized,
     )
+    app_window.events.shown += lambda: titlebar.style_window("VDM // Video Download Manager")
     desktop_ctrl.attach_main_window(app_window, hidden=start_minimized)
     desktop_ctrl.start()
 

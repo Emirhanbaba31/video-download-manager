@@ -1,5 +1,5 @@
 ; Build: build.ps1 (PyInstaller onedir -> dist\VDM, then ISCC this file)
-#define AppVersion "2.0.0"
+#define AppVersion "2.1.0"
 
 [Setup]
 AppId={{8C1F3A52-6E2B-4D7A-9B1E-5F0A2C7D4E91}
