@@ -14,7 +14,7 @@ OutputBaseFilename=VDM-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\vdm_prism.ico
+UninstallDisplayIcon={app}\vdm_crystal.ico
 SetupIconFile=assets\vdm.ico
 ; VDM may be running in the tray during upgrade/uninstall
 CloseApplications=force
@@ -29,12 +29,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "dist\VDM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "assets\vdm.ico"; DestDir: "{app}"; DestName: "vdm_prism.ico"; Flags: ignoreversion
+Source: "assets\vdm.ico"; DestDir: "{app}"; DestName: "vdm_crystal.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_prism.ico"
+Name: "{group}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_crystal.ico"
 Name: "{group}\{cm:UninstallProgram,VDM}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_prism.ico"; Tasks: desktopicon
+Name: "{userdesktop}\VDM"; Filename: "{app}\VDM.exe"; IconFilename: "{app}\vdm_crystal.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\VDM.exe"; Description: "{cm:LaunchProgram,VDM}"; Flags: nowait postinstall skipifsilent
