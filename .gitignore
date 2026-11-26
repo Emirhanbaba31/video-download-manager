@@ -1,0 +1,8 @@
+__pycache__/
+dist/
+build/
+bin/
+installer_out/
+settings.json
+history.json
+*.spec
