@@ -21,6 +21,7 @@ import com.vdm.mobile.data.VdmTab
 import com.vdm.mobile.data.VideoContainer
 import com.vdm.mobile.data.VideoPreview
 import com.vdm.mobile.data.VideoQuality
+import com.vdm.mobile.engine.MediaSniffer
 import com.vdm.mobile.engine.ProgressParser
 import com.vdm.mobile.engine.YtDlpUpdateOutcome
 import kotlinx.coroutines.Job
@@ -287,16 +288,7 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onBrowserMediaDetected(media: DetectedMedia) {
-        val current = _detectedBrowserMedia.value
-        if (current.any { it.url == media.url }) return
-        val updated = (listOf(media) + current)
-            .sortedWith(
-                compareByDescending<DetectedMedia> { it.isMasterPlaylist }
-                    .thenByDescending { it.kind == "HLS" || it.kind == "DASH" }
-                    .thenByDescending { it.detectedAtMs }
-            )
-            .take(25)
-        _detectedBrowserMedia.value = updated
+        _detectedBrowserMedia.value = MediaSniffer.mergeDetected(_detectedBrowserMedia.value, media)
     }
 
     fun clearDetectedBrowserMedia() {
@@ -322,7 +314,12 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enqueueDetectedMedia(media: DetectedMedia, mediaType: MediaType) {
+        if (media.isDrmProtected) {
+            showToast("DRM korumalı yayınlar indirilemez")
+            return
+        }
         val s = settings.value
+        val isSniffed = media.kind != "Sayfa"
         val request = DownloadRequest(
             url = media.url,
             title = media.pageTitle.ifBlank { media.displayName },
@@ -332,12 +329,15 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
             videoContainer = s.defaultVideoContainer,
             audioFormat = s.defaultAudioFormat,
             embedSubtitles = false,
-            embedMetadata = s.embedMetadata,
+            embedMetadata = if (isSniffed) false else s.embedMetadata,
             useAria2c = s.useAria2c,
             downloadPlaylist = false,
             referer = media.referer,
+            origin = media.origin,
             userAgent = media.userAgent,
-            cookieHeader = media.cookieHeader
+            cookieHeader = media.cookieHeader,
+            isSniffedStream = isSniffed,
+            streamKind = if (isSniffed) media.kind else ""
         )
         manager.enqueue(request)
         _selectedTab.value = VdmTab.QUEUE

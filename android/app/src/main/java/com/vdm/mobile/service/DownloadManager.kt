@@ -132,7 +132,7 @@ class DownloadManager(
             phaseLabel = "Sırada bekliyor"
         )
         _jobs.update { listOf(job) + it }
-        pausedByTimeout = false
+        resumePausedJobsIfNeeded()
         DownloadForegroundService.start(context)
         wakeChannel.trySend(Unit)
         return job
@@ -404,15 +404,18 @@ class DownloadManager(
     private fun simplifyError(e: Throwable): String {
         val raw = e.localizedMessage ?: e.message ?: "Bilinmeyen hata"
         return when {
-            raw.contains("HTTP Error 403", ignoreCase = true) ->
-                "Erişim reddedildi (403). Ayarlardan yt-dlp güncellemesini deneyin."
+            raw.contains("HTTP Error 403", ignoreCase = true) ||
+                raw.contains("HTTP Error 410", ignoreCase = true) ->
+                "Bağlantı süresi doldu veya erişim reddedildi (403). Tarayıcıda videoyu yeniden oynatıp tekrar deneyin ya da yt-dlp'yi güncelleyin."
+            raw.contains("DRM", ignoreCase = true) ->
+                "Bu yayın DRM ile şifrelenmiş olduğu için indirilemez."
             raw.contains("Sign in", ignoreCase = true) || raw.contains("Private video", ignoreCase = true) ->
-                "Bu içerik oturum açma veya özel erişim gerektiriyor."
+                "Bu içerik oturum açma veya özel erişim gerektiriyor. Tarayıcı sekmesinden giriş yapıp deneyin."
             raw.contains("Unable to resolve host", ignoreCase = true) ||
                 raw.contains("Temporary failure in name resolution", ignoreCase = true) ->
                 "İnternet bağlantısı veya DNS çözümlenemedi."
             raw.contains("Unsupported URL", ignoreCase = true) ->
-                "Desteklenmeyen bağlantı biçimi."
+                "Desteklenmeyen bağlantı biçimi. Tarayıcı sekmesinde açıp videoyu oynatarak deneyin."
             else -> raw.lines().firstOrNull { it.contains("ERROR:", true) }?.take(180)
                 ?: raw.take(180)
         }

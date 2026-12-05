@@ -45,7 +45,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Videocam
@@ -75,36 +77,167 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.vdm.mobile.data.DetectedMedia
 import com.vdm.mobile.data.MediaType
 import com.vdm.mobile.engine.MediaSniffer
+import com.vdm.mobile.engine.ProgressParser
 import com.vdm.mobile.ui.components.AetherGlassCard
 import com.vdm.mobile.ui.theme.LocalAetherColors
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicReference
 
 private const val DEFAULT_HOME_URL = "https://www.google.com"
 
-// Passive observer that only reads <video>/<source> element URLs already loaded in the DOM.
-private const val PASSIVE_VIDEO_OBSERVER_JS = """
+/**
+ * Passive multi-frame observer injected at document-start (runs in main frame AND cross-origin iframes).
+ * Never modifies requests or clicks anything; only reads Content-Type / manifest prefix of responses
+ * the player already received, plus <video> dimensions and EME/DRM presence.
+ */
+private const val MULTI_FRAME_SNIFFER_JS = """
 (function() {
-  if (window.__vdmObserverInstalled) return;
-  window.__vdmObserverInstalled = true;
-  function scan() {
+  if (window.__vdmSnifferV2) return;
+  window.__vdmSnifferV2 = true;
+
+  var drmDetected = false;
+  var sent = {};
+
+  function postHit(payload) {
+    try {
+      if (!payload || !payload.url) return;
+      if (payload.url.indexOf('http://') !== 0 && payload.url.indexOf('https://') !== 0) return;
+      var key = payload.url + '|' + (payload.contentType || '') + '|' + (payload.res || '') + '|' + (payload.drm ? '1' : '0');
+      if (sent[key]) return;
+      sent[key] = true;
+      payload.referer = location.href || '';
+      payload.origin = location.origin && location.origin !== 'null' ? location.origin : '';
+      payload.title = (document && document.title) ? document.title : '';
+      var json = JSON.stringify(payload);
+      if (window.VdmBridge && typeof window.VdmBridge.postMessage === 'function') {
+        window.VdmBridge.postMessage(json);
+      } else if (window.VdmSniffer && typeof window.VdmSniffer.onMediaJson === 'function') {
+        window.VdmSniffer.onMediaJson(json);
+      }
+    } catch (e) {}
+  }
+
+  function looksInteresting(ct, url) {
+    var c = (ct || '').toLowerCase();
+    var u = (url || '').toLowerCase();
+    if (c.indexOf('mpegurl') !== -1 || c.indexOf('dash+xml') !== -1 || c.indexOf('video/') === 0 || c.indexOf('audio/') === 0) return true;
+    if (u.indexOf('.m3u8') !== -1 || u.indexOf('.mpd') !== -1 || u.indexOf('.mp4') !== -1 || u.indexOf('.webm') !== -1 || u.indexOf('master.txt') !== -1 || u.indexOf('playlist.txt') !== -1) return true;
+    return false;
+  }
+
+  function isManifestMime(ct) {
+    var c = (ct || '').toLowerCase();
+    return c.indexOf('mpegurl') !== -1 || c.indexOf('dash+xml') !== -1;
+  }
+
+  function maybeInspectText(ct, url) {
+    var c = (ct || '').toLowerCase();
+    var u = (url || '').toLowerCase();
+    return isManifestMime(ct) ||
+      c.indexOf('text/plain') === 0 ||
+      u.indexOf('.m3u8') !== -1 || u.indexOf('.mpd') !== -1 || u.indexOf('master.txt') !== -1 || u.indexOf('playlist.txt') !== -1;
+  }
+
+  // Passive EME/DRM detection
+  try {
+    if (navigator && typeof navigator.requestMediaKeySystemAccess === 'function') {
+      var origEme = navigator.requestMediaKeySystemAccess.bind(navigator);
+      navigator.requestMediaKeySystemAccess = function(ks, cfg) {
+        drmDetected = true;
+        return origEme(ks, cfg);
+      };
+    }
+  } catch (e) {}
+
+  // Passive fetch response observer (uses clone(), zero extra network requests)
+  try {
+    if (typeof window.fetch === 'function') {
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        var reqUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+        var p = origFetch.apply(this, arguments);
+        try {
+          p.then(function(resp) {
+            if (!resp) return;
+            var finalUrl = resp.url || reqUrl;
+            var ct = (resp.headers && resp.headers.get('content-type')) || '';
+            var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '0', 10) || 0;
+            if (maybeInspectText(ct, finalUrl) && ((cl > 0 && cl < 524288) || isManifestMime(ct))) {
+              try {
+                resp.clone().text().then(function(txt) {
+                  var prefix = (txt || '').slice(0, 4096);
+                  if (prefix.indexOf('#EXTM3U') !== -1 || prefix.indexOf('<MPD') !== -1 || looksInteresting(ct, finalUrl)) {
+                    postHit({ url: finalUrl, contentType: ct, bodyPrefix: prefix, size: cl, drm: drmDetected });
+                  }
+                }).catch(function() {});
+              } catch (e) {}
+            } else if (looksInteresting(ct, finalUrl)) {
+              postHit({ url: finalUrl, contentType: ct, size: cl, drm: drmDetected });
+            }
+          }).catch(function() {});
+        } catch (e) {}
+        return p;
+      };
+    }
+  } catch (e) {}
+
+  // Passive XMLHttpRequest observer
+  try {
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      this.__vdmUrl = (typeof url === 'string') ? url : '';
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function() {
+      var xhr = this;
+      try {
+        xhr.addEventListener('load', function() {
+          try {
+            var finalUrl = xhr.responseURL || xhr.__vdmUrl || '';
+            if (!finalUrl) return;
+            var ct = xhr.getResponseHeader('Content-Type') || '';
+            var cl = parseInt(xhr.getResponseHeader('Content-Length') || '0', 10) || 0;
+            var prefix = '';
+            if ((!xhr.responseType || xhr.responseType === 'text') && typeof xhr.responseText === 'string' && xhr.responseText.length < 524288) {
+              prefix = xhr.responseText.slice(0, 4096);
+            }
+            if (prefix.indexOf('#EXTM3U') !== -1 || prefix.indexOf('<MPD') !== -1 || looksInteresting(ct, finalUrl)) {
+              postHit({ url: finalUrl, contentType: ct, bodyPrefix: prefix, size: cl, drm: drmDetected });
+            }
+          } catch (e) {}
+        });
+      } catch (e) {}
+      return origSend.apply(this, arguments);
+    };
+  } catch (e) {}
+
+  // Passive <video>/<audio>/<source> observer
+  function scanDom() {
     try {
       var list = document.querySelectorAll('video, audio, source');
       for (var i = 0; i < list.length; i++) {
         var el = list[i];
         var src = el.currentSrc || el.src || el.getAttribute('src');
+        var res = (el.videoHeight && el.videoHeight >= 144) ? (el.videoHeight + 'p') : '';
+        var hasKeys = !!(el.mediaKeys);
+        if (hasKeys) drmDetected = true;
         if (src && (src.indexOf('http://') === 0 || src.indexOf('https://') === 0)) {
-          window.VdmSniffer.onMediaUrl(src, document.title || '');
+          postHit({ url: src, contentType: el.tagName === 'AUDIO' ? 'audio/mpeg' : 'video/mp4', res: res, drm: drmDetected });
         }
       }
     } catch (e) {}
   }
-  document.addEventListener('play', scan, true);
-  document.addEventListener('loadedmetadata', scan, true);
-  setTimeout(scan, 1500);
+
+  document.addEventListener('play', scanDom, true);
+  document.addEventListener('loadedmetadata', scanDom, true);
+  setTimeout(scanDom, 1500);
 })();
 """
 
@@ -137,7 +270,6 @@ fun BrowserScreen(
     val pageUrlRef = remember { AtomicReference(initialTarget) }
     val userAgentRef = remember { AtomicReference("") }
 
-    // Navigate when user clicks "Dahili Tarayıcıda Aç" from DownloadScreen
     LaunchedEffect(pendingUrl) {
         if (!pendingUrl.isNullOrBlank()) {
             val target = normalizeAddress(pendingUrl)
@@ -164,6 +296,44 @@ fun BrowserScreen(
         onClearDetectedMedia()
         focusManager.clearFocus()
         webViewRef.value?.loadUrl(normalized)
+    }
+
+    val handleBridgeJson: (String) -> Unit = { rawJson ->
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val url = obj.optString("url", "")
+            val ct = obj.optString("contentType", "").ifBlank { null }
+            val prefix = obj.optString("bodyPrefix", "").ifBlank { null }
+            val size = obj.optLong("size", 0L)
+            val res = obj.optString("res", "")
+            val drm = obj.optBoolean("drm", false)
+            val frameTitle = obj.optString("title", "")
+            val frameReferer = obj.optString("referer", "").ifBlank { pageUrlRef.get().orEmpty() }
+            val frameOrigin = obj.optString("origin", "")
+
+            val hit = MediaSniffer.inspectUrl(
+                rawUrl = url,
+                contentType = ct,
+                bodyPrefix = prefix,
+                contentLengthBytes = size,
+                resolutionHint = res,
+                pageTitle = pageTitleRef.get().ifBlank { frameTitle },
+                referer = frameReferer,
+                origin = frameOrigin,
+                userAgent = userAgentRef.get().orEmpty(),
+                isDrmHint = drm
+            )
+            if (hit != null) {
+                val cookie = runCatching {
+                    CookieManager.getInstance().getCookie(hit.url).orEmpty()
+                }.getOrDefault("")
+                onMediaDetected(hit.copy(cookieHeader = cookie))
+            }
+        }
+    }
+
+    val bestDownloadable = remember(detectedMedia) {
+        detectedMedia.firstOrNull { !it.isDrmProtected }
     }
 
     Box(
@@ -268,7 +438,7 @@ fun BrowserScreen(
                     )
                 }
 
-                // Always-visible Download / Detected Streams button in top bar (never hidden by dock)
+                // Always-visible Download / Detected Streams button in top bar
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -314,7 +484,7 @@ fun BrowserScreen(
                 )
             }
 
-            // Visible Android WebView
+            // Visible Android WebView with multi-frame passive sniffer
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -334,28 +504,39 @@ fun BrowserScreen(
 
                         userAgentRef.set(settings.userAgentString.orEmpty())
 
-                        addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun onMediaUrl(url: String, title: String) {
-                                    val pageUrl = pageUrlRef.get().orEmpty()
-                                    val hit = MediaSniffer.inspectUrl(
-                                        rawUrl = url,
-                                        pageTitle = title.ifBlank { pageTitleRef.get().orEmpty() },
-                                        referer = pageUrl,
-                                        userAgent = userAgentRef.get().orEmpty()
-                                    )
-                                    if (hit != null) {
-                                        // Only attach cookies scoped to the media URL's own origin
-                                        val cookie = runCatching {
-                                            CookieManager.getInstance().getCookie(url).orEmpty()
-                                        }.getOrDefault("")
-                                        post { onMediaDetected(hit.copy(cookieHeader = cookie)) }
+                        // Install multi-frame document-start sniffer (works inside cross-origin player iframes!)
+                        val hasDocStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                        val hasWebMsg = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                        if (hasWebMsg) {
+                            WebViewCompat.addWebMessageListener(
+                                this,
+                                "VdmBridge",
+                                setOf("*")
+                            ) { _, message, _, _, _ ->
+                                val data = message.data ?: return@addWebMessageListener
+                                post { handleBridgeJson(data) }
+                            }
+                        }
+                        if (hasDocStart) {
+                            WebViewCompat.addDocumentStartJavaScript(
+                                this,
+                                MULTI_FRAME_SNIFFER_JS,
+                                setOf("*")
+                            )
+                        }
+
+                        // Fallback JS interface only on older WebViews lacking WebMessageListener
+                        if (!hasWebMsg) {
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onMediaJson(json: String) {
+                                        post { handleBridgeJson(json) }
                                     }
-                                }
-                            },
-                            "VdmSniffer"
-                        )
+                                },
+                                "VdmSniffer"
+                            )
+                        }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -375,8 +556,15 @@ fun BrowserScreen(
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val u = request?.url?.toString().orEmpty()
-                                // Keep normal http(s) navigation inside WebView; ignore external ad schemes
-                                return !(u.startsWith("http://", true) || u.startsWith("https://", true))
+                                // Ignore non-http(s) intent hijacks
+                                if (!(u.startsWith("http://", true) || u.startsWith("https://", true))) {
+                                    return true
+                                }
+                                // Block main-frame redirects to known ad/popup domains while allowing normal navigation
+                                if (request?.isForMainFrame == true && MediaSniffer.isAdUrl(u)) {
+                                    return true
+                                }
+                                return false
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -405,7 +593,9 @@ fun BrowserScreen(
                                 view?.title?.takeIf { it.isNotBlank() }?.let { pageTitleRef.set(it) }
                                 canGoBack = view?.canGoBack() == true
                                 canGoForward = view?.canGoForward() == true
-                                view?.evaluateJavascript(PASSIVE_VIDEO_OBSERVER_JS, null)
+                                if (!hasDocStart) {
+                                    view?.evaluateJavascript(MULTI_FRAME_SNIFFER_JS, null)
+                                }
                             }
 
                             override fun shouldInterceptRequest(
@@ -418,22 +608,28 @@ fun BrowserScreen(
                                     val referer = headers["Referer"]
                                         ?: headers["referer"]
                                         ?: pageUrlRef.get().orEmpty()
-                                    // Filter URL first before touching CookieManager (fast path for non-media)
+                                    val origin = headers["Origin"]
+                                        ?: headers["origin"]
+                                        ?: ""
+                                    val rangeHeader = headers["Range"] ?: headers["range"] ?: ""
+                                    val hasRange = rangeHeader.startsWith("bytes=", ignoreCase = true)
+
                                     val hit = MediaSniffer.inspectUrl(
                                         rawUrl = reqUrl,
+                                        hasRangeHeader = hasRange,
                                         pageTitle = pageTitleRef.get().orEmpty(),
                                         referer = referer,
+                                        origin = origin,
                                         userAgent = userAgentRef.get().orEmpty()
                                     )
                                     if (hit != null) {
-                                        // Only attach cookies scoped to the media URL's own origin
                                         val cookie = runCatching {
-                                            CookieManager.getInstance().getCookie(reqUrl).orEmpty()
+                                            CookieManager.getInstance().getCookie(hit.url).orEmpty()
                                         }.getOrDefault("")
                                         view?.post { onMediaDetected(hit.copy(cookieHeader = cookie)) }
                                     }
                                 }
-                                // Always pass through so WebView loads normally
+                                // Always pass through untouched so CORS, cookies, and seeking work natively
                                 return null
                             }
                         }
@@ -445,6 +641,9 @@ fun BrowserScreen(
                 onRelease = { wv ->
                     wv.stopLoading()
                     wv.removeJavascriptInterface("VdmSniffer")
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                        runCatching { WebViewCompat.removeWebMessageListener(wv, "VdmBridge") }
+                    }
                     wv.destroy()
                     if (webViewRef.value === wv) {
                         webViewRef.value = null
@@ -456,7 +655,7 @@ fun BrowserScreen(
             )
         }
 
-        // Floating media detection banner above the dock
+        // 1-Tap Split Floating Pill (left = instant download best stream, right = open full list)
         AnimatedVisibility(
             visible = detectedMedia.isNotEmpty(),
             enter = fadeIn() + slideInVertically { it / 2 },
@@ -466,32 +665,79 @@ fun BrowserScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Surface(
-                onClick = { showMediaSheet = true },
                 shape = CircleShape,
                 color = c.accent,
                 shadowElevation = 10.dp
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = c.onAccent,
-                        modifier = Modifier.size(19.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val primary = bestDownloadable
+                    Row(
+                        modifier = Modifier
+                            .clickable {
+                                if (primary != null) {
+                                    val defaultType = if (primary.kind == "Ses") MediaType.AUDIO else MediaType.VIDEO
+                                    onDownloadDetected(primary, defaultType)
+                                } else {
+                                    showMediaSheet = true
+                                }
+                            }
+                            .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (primary != null) Icons.Rounded.Download else Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = c.onAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        val tag = buildList {
+                            if (primary != null) {
+                                if (primary.resolutionLabel.isNotBlank()) add(primary.resolutionLabel)
+                                add(primary.kind)
+                            }
+                        }.joinToString(" ")
+                        Text(
+                            text = if (primary != null) {
+                                if (tag.isNotBlank()) "İndir ($tag)" else "En İyi Akışı İndir"
+                            } else {
+                                "DRM Korumalı Akış"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = c.onAccent
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(c.onAccent.copy(alpha = 0.28f))
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${detectedMedia.size} video/akış algılandı • İndir",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = c.onAccent
-                    )
+
+                    Row(
+                        modifier = Modifier
+                            .clickable { showMediaSheet = true }
+                            .padding(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${detectedMedia.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = c.onAccent
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = "Tüm akışlar",
+                            tint = c.onAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Subtle helper hint when no media detected yet — positioned cleanly above FloatingSpatialDock
+        // Helper hint positioned cleanly above FloatingSpatialDock
         if (detectedMedia.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -531,14 +777,14 @@ fun BrowserScreen(
                     color = c.textPrimary
                 )
                 Text(
-                    text = "Doğrudan sayfayı yt-dlp ile indir veya algılanan akışlardan birini seç",
+                    text = "Sayfayı doğrudan yt-dlp ile indir veya algılanan akışlardan birini seç",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textMuted
                 )
 
                 Spacer(Modifier.height(12.dp))
 
-                // Always available: download current page directly via yt-dlp with this page's own session cookies
+                // Always available: download current page via yt-dlp + live session cookies
                 AetherGlassCard(cornerRadius = 18.dp, strong = true) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
@@ -662,20 +908,51 @@ fun BrowserScreen(
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(c.accent.copy(alpha = 0.18f))
+                                            .background(
+                                                if (media.isDrmProtected) c.danger.copy(alpha = 0.18f)
+                                                else c.accent.copy(alpha = 0.18f)
+                                            )
                                             .padding(horizontal = 9.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = if (media.isMasterPlaylist) "${media.kind} • Ana Akış" else media.kind,
+                                            text = when {
+                                                media.isDrmProtected -> "DRM Korumalı"
+                                                media.isMasterPlaylist -> "${media.kind} • Ana Akış"
+                                                else -> media.kind
+                                            },
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = c.accent
+                                            color = if (media.isDrmProtected) c.danger else c.accent
                                         )
                                     }
+
+                                    if (media.resolutionLabel.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(c.surfaceElevated)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = media.resolutionLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = c.textPrimary
+                                            )
+                                        }
+                                    }
+
+                                    if (media.contentLengthBytes > 0L) {
+                                        Text(
+                                            text = ProgressParser.formatBytes(media.contentLengthBytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = c.textSecondary
+                                        )
+                                    }
+
                                     Text(
                                         text = media.host,
                                         style = MaterialTheme.typography.labelSmall,
@@ -704,65 +981,73 @@ fun BrowserScreen(
 
                                 Spacer(Modifier.height(10.dp))
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            showMediaSheet = false
-                                            onDownloadDetected(media, MediaType.VIDEO)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = c.accent,
-                                        modifier = Modifier.weight(1f)
+                                if (media.isDrmProtected) {
+                                    Text(
+                                        text = "Bu yayın DRM (Widevine/FairPlay) ile şifrelenmiş olduğu için indirilemez.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.danger
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            onClick = {
+                                                showMediaSheet = false
+                                                onDownloadDetected(media, MediaType.VIDEO)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = c.accent,
+                                            modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Videocam,
-                                                contentDescription = null,
-                                                tint = c.onAccent,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "Video İndir",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = c.onAccent
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Videocam,
+                                                    contentDescription = null,
+                                                    tint = c.onAccent,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Video İndir",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = c.onAccent
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    Surface(
-                                        onClick = {
-                                            showMediaSheet = false
-                                            onDownloadDetected(media, MediaType.AUDIO)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = c.surfaceElevated,
-                                        modifier = Modifier.weight(0.75f)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            onClick = {
+                                                showMediaSheet = false
+                                                onDownloadDetected(media, MediaType.AUDIO)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = c.surfaceElevated,
+                                            modifier = Modifier.weight(0.75f)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MusicNote,
-                                                contentDescription = null,
-                                                tint = c.textPrimary,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "Ses",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = c.textPrimary
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = c.textPrimary,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Ses",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = c.textPrimary
+                                                )
+                                            }
                                         }
                                     }
                                 }

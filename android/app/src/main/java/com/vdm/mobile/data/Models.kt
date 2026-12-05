@@ -109,8 +109,11 @@ data class DownloadRequest(
     val useAria2c: Boolean = true,
     val downloadPlaylist: Boolean = false,
     val referer: String = "",
+    val origin: String = "",
     val userAgent: String = "",
-    val cookieHeader: String = ""
+    val cookieHeader: String = "",
+    val isSniffedStream: Boolean = false,
+    val streamKind: String = "" // "HLS", "DASH", "Video", "Ses", ""
 )
 
 @Serializable
@@ -188,9 +191,13 @@ data class DetectedMedia(
     val host: String,
     val displayName: String,
     val referer: String = "",
+    val origin: String = "",
     val userAgent: String = "",
     val cookieHeader: String = "",
+    val resolutionLabel: String = "", // e.g. "1080p", "720p"
+    val contentLengthBytes: Long = 0L,
     val isMasterPlaylist: Boolean = false,
+    val isDrmProtected: Boolean = false,
     val detectedAtMs: Long = System.currentTimeMillis()
 )
 
