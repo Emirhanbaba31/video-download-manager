@@ -7,3 +7,15 @@ settings.json
 history.json
 jobs.json
 *.spec
+
+# Android Mobile (VDM Mobile)
+android/local.properties
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/app/release/
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore

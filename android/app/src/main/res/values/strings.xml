@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VDM</string>
+    <string name="app_full_name">VDM Mobile</string>
+    <string name="share_activity_label">VDM ile İndir</string>
+    <string name="notification_channel_downloads">İndirmeler</string>
+    <string name="notification_channel_downloads_desc">Aktif video ve ses indirme ilerleme bildirimleri</string>
+    <string name="notification_channel_complete">Tamamlanan İndirmeler</string>
+    <string name="notification_channel_complete_desc">Tamamlanan veya başarısız olan indirme bildirimleri</string>
+</resources>
