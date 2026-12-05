@@ -7,6 +7,7 @@ import com.vdm.mobile.data.AudioFormat
 import com.vdm.mobile.data.DownloadJob
 import com.vdm.mobile.data.JobStatus
 import com.vdm.mobile.data.MediaType
+import com.vdm.mobile.data.SubtitleTrack
 import com.vdm.mobile.data.VideoContainer
 import com.vdm.mobile.data.VideoPreview
 import com.yausername.youtubedl_android.YoutubeDL
@@ -27,9 +28,15 @@ data class EngineProgressEvent(
     val totalBytes: Long
 )
 
+data class ExportedItemResult(
+    val media: ExportedMedia,
+    val mediaType: MediaType
+)
+
 data class DownloadExecutionResult(
-    val exportedFiles: List<ExportedMedia>,
-    val resolvedTitle: String
+    val exportedFiles: List<ExportedItemResult>,
+    val resolvedTitle: String,
+    val subtitles: List<SubtitleTrack> = emptyList()
 )
 
 enum class YtDlpUpdateOutcome {
@@ -285,8 +292,9 @@ class DownloadEngine(
                 throw IOException("İndirme tamamlandı ancak çıktı dosyası bulunamadı")
             }
 
-            val exported = mutableListOf<ExportedMedia>()
+            val exported = mutableListOf<ExportedItemResult>()
             for ((index, file) in outputFiles.withIndex()) {
+                val actualMediaType = SubtitleHelper.detectMediaType(file.name, job.request.mediaType)
                 val desiredName = if (outputFiles.size == 1 && job.request.title.isNotBlank()) {
                     job.request.title
                 } else {
@@ -294,19 +302,25 @@ class DownloadEngine(
                         "${job.request.title.ifBlank { "VDM_Media" }}_${index + 1}"
                     }
                 }
-                exported.add(
-                    exporter.exportToPublicStorage(
-                        sourceFile = file,
-                        desiredTitle = desiredName,
-                        mediaType = job.request.mediaType
-                    )
+                val saved = exporter.exportToPublicStorage(
+                    sourceFile = file,
+                    desiredTitle = desiredName,
+                    mediaType = actualMediaType
                 )
+                exported.add(ExportedItemResult(media = saved, mediaType = actualMediaType))
             }
 
+            // Persist any remaining sidecar subtitle files AFTER media export succeeds (no leak on failure)
+            val savedSubtitles = SubtitleHelper.persistWorkDirSubtitles(context, job.id, workDir)
+
             val resolvedTitle = job.request.title.ifBlank {
-                exported.first().displayName.substringBeforeLast('.')
+                exported.first().media.displayName.substringBeforeLast('.')
             }
-            DownloadExecutionResult(exportedFiles = exported, resolvedTitle = resolvedTitle)
+            DownloadExecutionResult(
+                exportedFiles = exported,
+                resolvedTitle = resolvedTitle,
+                subtitles = savedSubtitles
+            )
         } finally {
             runCatching { workDir.deleteRecursively() }
         }
@@ -479,7 +493,8 @@ class DownloadEngine(
     }
 
     private fun resolveOutputFiles(workDir: File, cookiesFile: File?): List<File> {
-        val ignoredExts = setOf("part", "ytdl", "temp", "tmp", "aria2", "vtt", "srt", "ass", "webp", "jpg", "jpeg", "png", "json", "txt")
+        val ignoredExts = setOf("part", "ytdl", "temp", "tmp", "aria2", "webp", "jpg", "jpeg", "png", "json", "txt") +
+            SubtitleHelper.SUBTITLE_EXTS
         return workDir.listFiles()
             ?.filter {
                 it.isFile &&

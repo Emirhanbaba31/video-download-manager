@@ -309,7 +309,9 @@ class MainActivity : ComponentActivity() {
                             item = item,
                             onClose = viewModel::closePlayer,
                             onShare = { shareMediaItem(it) },
-                            onDelete = { viewModel.deleteLibraryItem(it.id) }
+                            onDelete = { viewModel.deleteLibraryItem(it.id) },
+                            onAttachSubtitle = viewModel::attachSubtitleToMedia,
+                            onClearSubtitles = viewModel::clearExternalSubtitles
                         )
                     }
                 }

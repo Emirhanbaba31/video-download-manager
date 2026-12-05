@@ -136,6 +136,16 @@ data class DownloadJob(
 )
 
 @Serializable
+data class SubtitleTrack(
+    val id: String,
+    val label: String,
+    val language: String = "",
+    val mimeType: String,
+    val uri: String,
+    val isManagedInternal: Boolean = true
+)
+
+@Serializable
 data class MediaItem(
     val id: String,
     val title: String,
@@ -148,7 +158,9 @@ data class MediaItem(
     val relativePath: String = "",
     val fileSizeBytes: Long = 0L,
     val durationSec: Long = 0L,
-    val addedAtMs: Long = System.currentTimeMillis()
+    val addedAtMs: Long = System.currentTimeMillis(),
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val companionAudioCount: Int = 0
 )
 
 data class VideoPreview(

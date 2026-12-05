@@ -9,9 +9,12 @@ import com.vdm.mobile.data.DownloadRequest
 import com.vdm.mobile.data.HistoryStore
 import com.vdm.mobile.data.JobStatus
 import com.vdm.mobile.data.MediaItem
+import com.vdm.mobile.data.MediaType
 import com.vdm.mobile.data.SettingsRepository
+import com.vdm.mobile.data.SubtitleTrack
 import com.vdm.mobile.engine.DownloadEngine
 import com.vdm.mobile.engine.MediaStoreExporter
+import com.vdm.mobile.engine.SubtitleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
@@ -225,25 +228,56 @@ class DownloadManager(
         _jobs.update { list -> list.filter { it.status.isActive || it.status == JobStatus.PAUSED } }
     }
 
+    fun attachExternalSubtitle(itemId: String, track: SubtitleTrack) {
+        _library.update { list ->
+            list.map { item ->
+                if (item.id == itemId) {
+                    val deduped = item.subtitles.filterNot { it.uri == track.uri } + track
+                    item.copy(subtitles = deduped)
+                } else {
+                    item
+                }
+            }
+        }
+    }
+
+    fun clearExternalSubtitles(itemId: String) {
+        val item = _library.value.firstOrNull { it.id == itemId } ?: return
+        _library.update { list ->
+            list.map { if (it.id == itemId) it.copy(subtitles = emptyList()) else it }
+        }
+        deleteUnreferencedSubtitles(item.subtitles)
+    }
+
     fun deleteLibraryItem(itemId: String) {
         val item = _library.value.firstOrNull { it.id == itemId } ?: return
         _library.update { list -> list.filterNot { it.id == itemId } }
         scope.launch {
             exporter.deleteMedia(item.contentUri)
+            deleteUnreferencedSubtitles(item.subtitles)
         }
     }
 
     fun refreshLibraryExistence() {
         scope.launch {
             val snapshot = _library.value
-            val missingIds = snapshot
-                .filterNot { exporter.exists(it.contentUri) }
-                .map { it.id }
-                .toSet()
-            if (missingIds.isNotEmpty()) {
+            val missing = snapshot.filterNot { exporter.exists(it.contentUri) }
+            if (missing.isNotEmpty()) {
+                val missingIds = missing.map { it.id }.toSet()
                 _library.update { current -> current.filterNot { it.id in missingIds } }
+                deleteUnreferencedSubtitles(missing.flatMap { it.subtitles })
             }
         }
+    }
+
+    private fun deleteUnreferencedSubtitles(candidates: List<SubtitleTrack>) {
+        if (candidates.isEmpty()) return
+        val stillUsedUris = _library.value
+            .flatMap { it.subtitles }
+            .map { it.uri }
+            .toSet()
+        val orphanTracks = candidates.filter { it.uri !in stillUsedUris }
+        SubtitleHelper.deleteManagedSubtitles(orphanTracks)
     }
 
     private suspend fun processQueueLoop() {
@@ -311,40 +345,51 @@ class DownloadManager(
 
             val primary = result.exportedFiles.first()
             val now = System.currentTimeMillis()
-            val newItems = result.exportedFiles.map { exported ->
+            val companionAudios = result.exportedFiles.count { it.mediaType == MediaType.AUDIO }
+            val hasVideo = result.exportedFiles.any { it.mediaType == MediaType.VIDEO }
+
+            val newItems = result.exportedFiles.map { itemResult ->
+                val exported = itemResult.media
+                val isVideoItem = itemResult.mediaType == MediaType.VIDEO
                 MediaItem(
                     id = UUID.randomUUID().toString().take(12),
                     title = exported.displayName.substringBeforeLast('.'),
                     uploader = job.request.uploader,
                     sourceUrl = job.request.url,
                     thumbnailUrl = job.request.thumbnailUrl,
-                    mediaType = job.request.mediaType,
+                    mediaType = itemResult.mediaType,
                     extension = exported.extension,
                     contentUri = exported.contentUri,
                     relativePath = exported.relativePath,
                     fileSizeBytes = exported.fileSizeBytes,
                     durationSec = job.request.durationSec,
-                    addedAtMs = now
+                    addedAtMs = now,
+                    subtitles = if (isVideoItem) result.subtitles else emptyList(),
+                    companionAudioCount = if (isVideoItem && hasVideo) companionAudios else 0
                 )
             }
 
             _library.update { current -> newItems + current }
 
             updateJob(job.id) { current ->
+                val extras = buildList {
+                    if (result.exportedFiles.size > 1) add("${result.exportedFiles.size} dosya")
+                    if (result.subtitles.isNotEmpty()) add("${result.subtitles.size} altyazı")
+                }
                 current.copy(
                     request = current.request.copy(title = result.resolvedTitle),
                     status = JobStatus.COMPLETED,
                     progress = 1f,
-                    phaseLabel = if (result.exportedFiles.size > 1) {
-                        "${result.exportedFiles.size} dosya kaydedildi"
+                    phaseLabel = if (extras.isNotEmpty()) {
+                        "Tamamlandı (${extras.joinToString(" + ")})"
                     } else {
                         "Tamamlandı"
                     },
                     speedText = "",
                     etaText = "",
-                    outputUri = primary.contentUri,
-                    outputFileName = primary.displayName,
-                    fileSizeBytes = primary.fileSizeBytes,
+                    outputUri = primary.media.contentUri,
+                    outputFileName = primary.media.displayName,
+                    fileSizeBytes = primary.media.fileSizeBytes,
                     completedAtMs = now
                 )
             }

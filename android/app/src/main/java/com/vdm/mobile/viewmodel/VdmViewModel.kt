@@ -16,6 +16,7 @@ import com.vdm.mobile.data.DownloadRequest
 import com.vdm.mobile.data.LibraryFilter
 import com.vdm.mobile.data.MediaItem
 import com.vdm.mobile.data.MediaType
+import com.vdm.mobile.data.SubtitleTrack
 import com.vdm.mobile.data.SurfaceMood
 import com.vdm.mobile.data.VdmTab
 import com.vdm.mobile.data.VideoContainer
@@ -379,6 +380,25 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePlayer() {
         _activePlayerItem.value = null
+    }
+
+    fun attachSubtitleToMedia(item: MediaItem, track: SubtitleTrack) {
+        manager.attachExternalSubtitle(item.id, track)
+        _activePlayerItem.value?.let { cur ->
+            if (cur.id == item.id) {
+                val updated = cur.subtitles.filterNot { it.uri == track.uri } + track
+                _activePlayerItem.value = cur.copy(subtitles = updated)
+            }
+        }
+    }
+
+    fun clearExternalSubtitles(item: MediaItem) {
+        manager.clearExternalSubtitles(item.id)
+        _activePlayerItem.value?.let { cur ->
+            if (cur.id == item.id) {
+                _activePlayerItem.value = cur.copy(subtitles = emptyList())
+            }
+        }
     }
 
     fun deleteLibraryItem(itemId: String) {
