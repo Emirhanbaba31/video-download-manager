@@ -30,18 +30,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vdm.mobile.data.DetectedMedia
 import com.vdm.mobile.data.MediaItem
+import com.vdm.mobile.data.MediaType
 import com.vdm.mobile.data.SurfaceMood
 import com.vdm.mobile.data.VdmTab
 import com.vdm.mobile.ui.components.AetherWhisperHeader
 import com.vdm.mobile.ui.components.FloatingSpatialDock
 import com.vdm.mobile.ui.player.PrismPlayerScreen
+import com.vdm.mobile.ui.screens.BrowserScreen
 import com.vdm.mobile.ui.screens.DownloadScreen
 import com.vdm.mobile.ui.screens.LibraryScreen
 import com.vdm.mobile.ui.screens.QueueScreen
@@ -83,6 +89,9 @@ class MainActivity : ComponentActivity() {
             val activePlayerItem by viewModel.activePlayerItem.collectAsStateWithLifecycle()
             val ytDlpUpdateState by viewModel.ytDlpUpdateState.collectAsStateWithLifecycle()
             val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+            val browserCurrentUrl by viewModel.browserCurrentUrl.collectAsStateWithLifecycle()
+            val browserPendingUrl by viewModel.browserPendingUrl.collectAsStateWithLifecycle()
+            val detectedBrowserMedia by viewModel.detectedBrowserMedia.collectAsStateWithLifecycle()
 
             // Dynamically adapt system bar contrast to Obsidyen / Porselen / Derin Gece
             LaunchedEffect(settings.surfaceMood) {
@@ -105,7 +114,7 @@ class MainActivity : ComponentActivity() {
             val notifPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) {
-                viewModel.startDownload()
+                viewModel.executePendingDownloadOrStart()
             }
 
             // Ask legacy storage write permission only on API 26–28
@@ -113,8 +122,9 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
                 if (granted) {
-                    viewModel.startDownload()
+                    viewModel.executePendingDownloadOrStart()
                 } else {
+                    viewModel.clearPendingBrowserDownload()
                     viewModel.showToast("Dosya kaydetmek için depolama izni gerekiyor")
                 }
             }
@@ -136,7 +146,7 @@ class MainActivity : ComponentActivity() {
                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                     else -> {
-                        viewModel.startDownload()
+                        viewModel.executePendingDownloadOrStart()
                     }
                 }
             }
@@ -184,7 +194,24 @@ class MainActivity : ComponentActivity() {
                                         onEmbedMetadataChange = viewModel::setEmbedMetadata,
                                         onUseAria2cChange = viewModel::setUseAria2c,
                                         onDownloadPlaylistChange = viewModel::setDownloadPlaylist,
-                                        onStartDownload = triggerDownloadWithPermissions
+                                        onStartDownload = {
+                                            viewModel.clearPendingBrowserDownload()
+                                            triggerDownloadWithPermissions()
+                                        },
+                                        onOpenInBrowser = { viewModel.openInBrowser() }
+                                    )
+                                    VdmTab.BROWSER -> BrowserScreen(
+                                        initialUrl = browserCurrentUrl,
+                                        pendingUrl = browserPendingUrl,
+                                        detectedMedia = detectedBrowserMedia,
+                                        onUrlChanged = viewModel::setBrowserCurrentUrl,
+                                        onConsumePendingUrl = viewModel::consumeBrowserPendingUrl,
+                                        onMediaDetected = viewModel::onBrowserMediaDetected,
+                                        onClearDetectedMedia = viewModel::clearDetectedBrowserMedia,
+                                        onDownloadDetected = { media, type ->
+                                            viewModel.setPendingBrowserDownload(media, type)
+                                            triggerDownloadWithPermissions()
+                                        }
                                     )
                                     VdmTab.QUEUE -> QueueScreen(
                                         jobs = jobs,
@@ -227,6 +254,7 @@ class MainActivity : ComponentActivity() {
                     FloatingSpatialDock(
                         selectedTab = selectedTab,
                         activeQueueCount = activeCount,
+                        detectedMediaCount = detectedBrowserMedia.size,
                         onSelect = viewModel::selectTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )

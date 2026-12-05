@@ -111,7 +111,10 @@ class DownloadEngine(
         )
         onProgress(lastEvent)
 
-        val useAria2c = job.request.useAria2c && settings.useAria2c
+        // Disable aria2c for HLS/DASH streams (yt-dlp native segmented downloader + FFmpeg is more reliable)
+        val useAria2c = job.request.useAria2c &&
+            settings.useAria2c &&
+            !MediaSniffer.isStreamUrl(job.request.url)
 
         try {
             val firstRequest = buildRequest(job, settings, workDir, enableAria2c = useAria2c)
@@ -295,6 +298,25 @@ class DownloadEngine(
                     if (req.videoContainer != VideoContainer.WEBM) {
                         addOption("--embed-thumbnail")
                     }
+                }
+            }
+
+            if (req.referer.isNotBlank()) {
+                val safeRef = MediaSniffer.sanitizeHeaderValue(req.referer)
+                if (safeRef.isNotBlank()) {
+                    addOption("--referer", safeRef)
+                }
+            }
+            if (req.userAgent.isNotBlank()) {
+                val safeUa = MediaSniffer.sanitizeHeaderValue(req.userAgent)
+                if (safeUa.isNotBlank()) {
+                    addOption("--user-agent", safeUa)
+                }
+            }
+            if (req.cookieHeader.isNotBlank()) {
+                val safeCookie = MediaSniffer.sanitizeHeaderValue(req.cookieHeader)
+                if (safeCookie.isNotBlank()) {
+                    addOption("--add-header", "Cookie:$safeCookie")
                 }
             }
 

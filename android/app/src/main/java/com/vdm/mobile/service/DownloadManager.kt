@@ -87,12 +87,19 @@ class DownloadManager(
                 cur + savedJobs.filter { s -> cur.none { it.id == s.id } }
             }
 
-            // Single ordered debounced collector for jobs persistence (prevents out-of-order writes)
+            // Single ordered debounced collector for jobs persistence (scrub session cookies before writing to disk)
             scope.launch {
                 _jobs
                     .debounce(300L)
                     .collect { snapshot ->
-                        historyStore.saveJobs(snapshot.take(60))
+                        val sanitized = snapshot.take(60).map { job ->
+                            if (job.request.cookieHeader.isNotEmpty()) {
+                                job.copy(request = job.request.copy(cookieHeader = ""))
+                            } else {
+                                job
+                            }
+                        }
+                        historyStore.saveJobs(sanitized)
                     }
             }
 

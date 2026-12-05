@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
@@ -101,7 +102,8 @@ fun DownloadScreen(
     onEmbedMetadataChange: (Boolean) -> Unit,
     onUseAria2cChange: (Boolean) -> Unit,
     onDownloadPlaylistChange: (Boolean) -> Unit,
-    onStartDownload: () -> Unit
+    onStartDownload: () -> Unit,
+    onOpenInBrowser: () -> Unit
 ) {
     val c = LocalAetherColors.current
     val focusManager = LocalFocusManager.current
@@ -291,12 +293,44 @@ fun DownloadScreen(
                     }
                 }
                 is PreviewUiState.Error -> {
-                    Text(
-                        text = previewState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.danger,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
+                    AetherGlassCard(cornerRadius = 18.dp) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = previewState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (previewState.suggestBrowser) c.textPrimary else c.danger
+                            )
+                            if (previewState.suggestBrowser) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(c.accent.copy(alpha = if (c.isDark) 0.18f else 0.12f))
+                                        .border(1.dp, c.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                        .clickable(onClick = onOpenInBrowser)
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Language,
+                                        contentDescription = null,
+                                        tint = c.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Dahili Tarayıcıda Aç & Videoyu Algıla",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = c.accent
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 is PreviewUiState.Loaded -> {
                     PreviewCard(preview = previewState.preview)

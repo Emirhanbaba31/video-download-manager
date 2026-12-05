@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -148,6 +149,7 @@ fun AetherWhisperHeader(
 fun FloatingSpatialDock(
     selectedTab: VdmTab,
     activeQueueCount: Int,
+    detectedMediaCount: Int = 0,
     onSelect: (VdmTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -182,6 +184,7 @@ fun FloatingSpatialDock(
                     val selected = tab == selectedTab
                     val icon: ImageVector = when (tab) {
                         VdmTab.DOWNLOAD -> Icons.Rounded.Download
+                        VdmTab.BROWSER -> Icons.Rounded.Language
                         VdmTab.QUEUE -> Icons.Rounded.Queue
                         VdmTab.LIBRARY -> Icons.Rounded.VideoLibrary
                         VdmTab.SETTINGS -> Icons.Rounded.Tune
@@ -205,7 +208,7 @@ fun FloatingSpatialDock(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) { onSelect(tab) }
-                            .padding(horizontal = if (selected) 14.dp else 12.dp, vertical = 10.dp),
+                            .padding(horizontal = if (selected) 12.dp else 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -216,18 +219,20 @@ fun FloatingSpatialDock(
                                 tint = contentColor,
                                 modifier = Modifier.size(20.dp)
                             )
-                            if (tab == VdmTab.QUEUE && activeQueueCount > 0) {
+                            val showDot = (tab == VdmTab.QUEUE && activeQueueCount > 0) ||
+                                (tab == VdmTab.BROWSER && detectedMediaCount > 0)
+                            if (showDot) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(c.accent)
+                                        .background(if (tab == VdmTab.BROWSER) c.success else c.accent)
                                 )
                             }
                         }
                         if (selected) {
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),

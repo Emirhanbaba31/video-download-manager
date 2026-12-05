@@ -107,7 +107,10 @@ data class DownloadRequest(
     val embedSubtitles: Boolean = false,
     val embedMetadata: Boolean = true,
     val useAria2c: Boolean = true,
-    val downloadPlaylist: Boolean = false
+    val downloadPlaylist: Boolean = false,
+    val referer: String = "",
+    val userAgent: String = "",
+    val cookieHeader: String = ""
 )
 
 @Serializable
@@ -178,8 +181,22 @@ enum class LibraryFilter(val label: String) {
     AUDIO("Ses")
 }
 
+data class DetectedMedia(
+    val url: String,
+    val kind: String, // "HLS", "DASH", "Video", "Ses"
+    val pageTitle: String,
+    val host: String,
+    val displayName: String,
+    val referer: String = "",
+    val userAgent: String = "",
+    val cookieHeader: String = "",
+    val isMasterPlaylist: Boolean = false,
+    val detectedAtMs: Long = System.currentTimeMillis()
+)
+
 enum class VdmTab(val label: String) {
     DOWNLOAD("İndir"),
+    BROWSER("Tarayıcı"),
     QUEUE("Kuyruk"),
     LIBRARY("Kitaplık"),
     SETTINGS("Ayarlar")

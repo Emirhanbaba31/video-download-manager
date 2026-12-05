@@ -10,6 +10,7 @@ import com.vdm.mobile.VdmApplication
 import com.vdm.mobile.data.AccentTheme
 import com.vdm.mobile.data.AppSettings
 import com.vdm.mobile.data.AudioFormat
+import com.vdm.mobile.data.DetectedMedia
 import com.vdm.mobile.data.DownloadJob
 import com.vdm.mobile.data.DownloadRequest
 import com.vdm.mobile.data.LibraryFilter
@@ -35,7 +36,7 @@ sealed interface PreviewUiState {
     data object Idle : PreviewUiState
     data object Loading : PreviewUiState
     data class Loaded(val preview: VideoPreview) : PreviewUiState
-    data class Error(val message: String) : PreviewUiState
+    data class Error(val message: String, val suggestBrowser: Boolean = false) : PreviewUiState
 }
 
 sealed interface YtDlpUpdateUiState {
@@ -105,6 +106,18 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _browserCurrentUrl = MutableStateFlow("https://www.google.com")
+    val browserCurrentUrl: StateFlow<String> = _browserCurrentUrl.asStateFlow()
+
+    private val _browserPendingUrl = MutableStateFlow<String?>(null)
+    val browserPendingUrl: StateFlow<String?> = _browserPendingUrl.asStateFlow()
+
+    private val _detectedBrowserMedia = MutableStateFlow<List<DetectedMedia>>(emptyList())
+    val detectedBrowserMedia: StateFlow<List<DetectedMedia>> = _detectedBrowserMedia.asStateFlow()
+
+    // Survives configuration changes while runtime permission dialogs are open
+    private var pendingBrowserDownload: Pair<DetectedMedia, MediaType>? = null
 
     private var analyzeJob: Job? = null
     private var defaultsLoaded = false
@@ -192,8 +205,24 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
                     _downloadPlaylist.value = false
                 }
             }.onFailure { e ->
-                val msg = e.localizedMessage?.take(160) ?: "Bağlantı analiz edilemedi"
-                _previewState.value = PreviewUiState.Error(msg)
+                val rawErr = e.localizedMessage.orEmpty()
+                val isBlockedOrGeneric = rawErr.contains("Cloudflare", ignoreCase = true) ||
+                    rawErr.contains("HTTP Error 403", ignoreCase = true) ||
+                    rawErr.contains("impersonation", ignoreCase = true) ||
+                    rawErr.contains("Unsupported URL", ignoreCase = true) ||
+                    rawErr.contains("No video formats found", ignoreCase = true)
+                val friendly = when {
+                    rawErr.contains("Cloudflare", ignoreCase = true) ||
+                        rawErr.contains("impersonation", ignoreCase = true) ->
+                        "Bu site doğrulama/koruma kullandığı için doğrudan analiz edilemiyor. Dahili Tarayıcıda açıp videoyu oynatarak indirebilirsin."
+                    rawErr.contains("Unsupported URL", ignoreCase = true) ||
+                        rawErr.contains("No video formats found", ignoreCase = true) ->
+                        "Doğrudan video akışı bulunamadı. Dahili Tarayıcıda açıp videoyu oynattığında VDM akışı otomatik algılar."
+                    rawErr.contains("HTTP Error 403", ignoreCase = true) ->
+                        "Site doğrudan erişimi reddetti (403). Dahili Tarayıcıda açıp videoyu oynatarak indirebilirsin."
+                    else -> rawErr.take(180).ifBlank { "Bağlantı analiz edilemedi" }
+                }
+                _previewState.value = PreviewUiState.Error(friendly, suggestBrowser = isBlockedOrGeneric)
             }
         }
     }
@@ -236,6 +265,83 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = VdmTab.QUEUE
         showToast("Kuyruğa eklendi")
         return true
+    }
+
+    fun setBrowserCurrentUrl(url: String) {
+        if (url.isNotBlank()) {
+            _browserCurrentUrl.value = url
+        }
+    }
+
+    fun openInBrowser(url: String? = null) {
+        val target = (url ?: _urlInput.value).trim()
+        if (target.isNotBlank()) {
+            _browserCurrentUrl.value = target
+            _browserPendingUrl.value = target
+        }
+        _selectedTab.value = VdmTab.BROWSER
+    }
+
+    fun consumeBrowserPendingUrl() {
+        _browserPendingUrl.value = null
+    }
+
+    fun onBrowserMediaDetected(media: DetectedMedia) {
+        val current = _detectedBrowserMedia.value
+        if (current.any { it.url == media.url }) return
+        val updated = (listOf(media) + current)
+            .sortedWith(
+                compareByDescending<DetectedMedia> { it.isMasterPlaylist }
+                    .thenByDescending { it.kind == "HLS" || it.kind == "DASH" }
+                    .thenByDescending { it.detectedAtMs }
+            )
+            .take(25)
+        _detectedBrowserMedia.value = updated
+    }
+
+    fun clearDetectedBrowserMedia() {
+        _detectedBrowserMedia.value = emptyList()
+    }
+
+    fun setPendingBrowserDownload(media: DetectedMedia?, mediaType: MediaType = MediaType.VIDEO) {
+        pendingBrowserDownload = if (media != null) media to mediaType else null
+    }
+
+    fun executePendingDownloadOrStart() {
+        val target = pendingBrowserDownload
+        if (target != null) {
+            pendingBrowserDownload = null
+            enqueueDetectedMedia(target.first, target.second)
+        } else {
+            startDownload()
+        }
+    }
+
+    fun clearPendingBrowserDownload() {
+        pendingBrowserDownload = null
+    }
+
+    fun enqueueDetectedMedia(media: DetectedMedia, mediaType: MediaType) {
+        val s = settings.value
+        val request = DownloadRequest(
+            url = media.url,
+            title = media.pageTitle.ifBlank { media.displayName },
+            uploader = media.host,
+            mediaType = mediaType,
+            videoQuality = s.defaultVideoQuality,
+            videoContainer = s.defaultVideoContainer,
+            audioFormat = s.defaultAudioFormat,
+            embedSubtitles = false,
+            embedMetadata = s.embedMetadata,
+            useAria2c = s.useAria2c,
+            downloadPlaylist = false,
+            referer = media.referer,
+            userAgent = media.userAgent,
+            cookieHeader = media.cookieHeader
+        )
+        manager.enqueue(request)
+        _selectedTab.value = VdmTab.QUEUE
+        showToast("Tarayıcı akışı kuyruğa eklendi")
     }
 
     fun cancelJob(jobId: String) = manager.cancelJob(jobId)
