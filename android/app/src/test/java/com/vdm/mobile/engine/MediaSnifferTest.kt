@@ -35,10 +35,30 @@ class MediaSnifferTest {
     }
 
     @Test
-    fun `ignores short segments, range chunks, and ad trackers`() {
+    fun `strips bytestart and byteend from Instagram or CDN MP4 requests instead of dropping`() {
+        val raw = "https://scontent.cdninstagram.com/v/t50.2886-16/video123.mp4?efg=abc&bytestart=0&byteend=524287"
+        val hit = MediaSniffer.inspectUrl(raw, pageTitle = "Instagram Reel")
+        assertNotNull(hit)
+        assertEquals("Video", hit!!.kind)
+        assertEquals(
+            "https://scontent.cdninstagram.com/v/t50.2886-16/video123.mp4?efg=abc",
+            hit.url
+        )
+    }
+
+    @Test
+    fun `detects masked HLS master txt playlists used by embed players`() {
+        val hit = MediaSniffer.inspectUrl("https://stream.cdn.net/hls/abc123/master.txt?s=xyz")
+        assertNotNull(hit)
+        assertEquals("HLS", hit!!.kind)
+        assertTrue(hit.isMasterPlaylist)
+    }
+
+    @Test
+    fun `ignores short segments, sq chunks, and ad trackers`() {
         assertNull(MediaSniffer.inspectUrl("https://cdn.example.com/hls/seg-0042.ts"))
         assertNull(MediaSniffer.inspectUrl("https://cdn.example.com/dash/chunk-12.m4s"))
-        assertNull(MediaSniffer.inspectUrl("https://cdn.example.com/video.mp4?range=0-65535"))
+        assertNull(MediaSniffer.inspectUrl("https://cdn.example.com/video.mp4?sq=14"))
         assertNull(MediaSniffer.inspectUrl("https://doubleclick.net/ads/promo.mp4"))
         assertNull(MediaSniffer.inspectUrl("blob:https://example.com/uuid-123"))
     }

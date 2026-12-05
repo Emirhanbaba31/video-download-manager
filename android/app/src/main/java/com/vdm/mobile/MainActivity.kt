@@ -211,6 +211,23 @@ class MainActivity : ComponentActivity() {
                                         onDownloadDetected = { media, type ->
                                             viewModel.setPendingBrowserDownload(media, type)
                                             triggerDownloadWithPermissions()
+                                        },
+                                        onDownloadCurrentPage = { pageUrl, pageTitle, ua, cookie, type ->
+                                            val host = runCatching { java.net.URI(pageUrl).host.orEmpty() }.getOrDefault("")
+                                            viewModel.setPendingBrowserDownload(
+                                                DetectedMedia(
+                                                    url = pageUrl,
+                                                    kind = "Sayfa",
+                                                    pageTitle = pageTitle,
+                                                    host = host,
+                                                    displayName = pageUrl,
+                                                    referer = pageUrl,
+                                                    userAgent = ua,
+                                                    cookieHeader = cookie
+                                                ),
+                                                type
+                                            )
+                                            triggerDownloadWithPermissions()
                                         }
                                     )
                                     VdmTab.QUEUE -> QueueScreen(

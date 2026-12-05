@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,7 +118,8 @@ fun BrowserScreen(
     onConsumePendingUrl: () -> Unit,
     onMediaDetected: (DetectedMedia) -> Unit,
     onClearDetectedMedia: () -> Unit,
-    onDownloadDetected: (DetectedMedia, MediaType) -> Unit
+    onDownloadDetected: (DetectedMedia, MediaType) -> Unit,
+    onDownloadCurrentPage: (url: String, title: String, userAgent: String, cookieHeader: String, mediaType: MediaType) -> Unit
 ) {
     val c = LocalAetherColors.current
     val focusManager = LocalFocusManager.current
@@ -168,6 +169,7 @@ fun BrowserScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .padding(bottom = 86.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -264,6 +266,40 @@ fun BrowserScreen(
                         tint = c.textSecondary,
                         modifier = Modifier.size(19.dp)
                     )
+                }
+
+                // Always-visible Download / Detected Streams button in top bar (never hidden by dock)
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (detectedMedia.isNotEmpty()) c.accent else c.glassStrong
+                        )
+                        .border(
+                            1.dp,
+                            if (detectedMedia.isNotEmpty()) c.accent else c.glassBorder,
+                            CircleShape
+                        )
+                        .clickable { showMediaSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "İndir",
+                            tint = if (detectedMedia.isNotEmpty()) c.onAccent else c.accent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        if (detectedMedia.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "${detectedMedia.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = c.onAccent
+                            )
+                        }
+                    }
                 }
             }
 
@@ -455,19 +491,20 @@ fun BrowserScreen(
             }
         }
 
-        // Subtle helper hint when no media detected yet
+        // Subtle helper hint when no media detected yet — positioned cleanly above FloatingSpatialDock
         if (detectedMedia.isEmpty()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
                     .clip(CircleShape)
                     .background(c.glassStrong)
                     .border(1.dp, c.glassBorder, CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .clickable { showMediaSheet = true }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Sayfadaki videoyu oynatın — akış otomatik algılanır",
+                    text = "Videoyu oynatın veya sağ üstten ↓ bu sayfayı indirin",
                     style = MaterialTheme.typography.labelSmall,
                     color = c.textSecondary
                 )
@@ -488,29 +525,135 @@ fun BrowserScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
+                Text(
+                    text = "Tarayıcıdan İndir",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary
+                )
+                Text(
+                    text = "Doğrudan sayfayı yt-dlp ile indir veya algılanan akışlardan birini seç",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                // Always available: download current page directly via yt-dlp with this page's own session cookies
+                AetherGlassCard(cornerRadius = 18.dp, strong = true) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "Algılanan Medyalar (${detectedMedia.size})",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = c.textPrimary
+                            text = pageTitleRef.get().ifBlank { currentPageUrl },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "İndirmek istediğin akışı seç — HLS/DASH otomatik MP4'e birleştirilir",
+                            text = currentPageUrl,
                             style = MaterialTheme.typography.bodySmall,
-                            color = c.textMuted
+                            color = c.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    showMediaSheet = false
+                                    val cookie = runCatching {
+                                        CookieManager.getInstance().getCookie(currentPageUrl).orEmpty()
+                                    }.getOrDefault("")
+                                    onDownloadCurrentPage(
+                                        currentPageUrl,
+                                        pageTitleRef.get().orEmpty(),
+                                        userAgentRef.get().orEmpty(),
+                                        cookie,
+                                        MediaType.VIDEO
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = c.accent,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = c.onAccent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Bu Sayfayı İndir",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = c.onAccent
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    showMediaSheet = false
+                                    val cookie = runCatching {
+                                        CookieManager.getInstance().getCookie(currentPageUrl).orEmpty()
+                                    }.getOrDefault("")
+                                    onDownloadCurrentPage(
+                                        currentPageUrl,
+                                        pageTitleRef.get().orEmpty(),
+                                        userAgentRef.get().orEmpty(),
+                                        cookie,
+                                        MediaType.AUDIO
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = c.surfaceElevated,
+                                modifier = Modifier.weight(0.65f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = c.textPrimary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Ses",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = c.textPrimary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
 
+                Text(
+                    text = if (detectedMedia.isNotEmpty()) {
+                        "Algılanan Akışlar (${detectedMedia.size})"
+                    } else {
+                        "Henüz doğrudan video akışı algılanmadı — videoyu oynatın veya üstten 'Bu Sayfayı İndir' kullanın"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+
+                Spacer(Modifier.height(10.dp))
+
                 LazyColumn(
-                    modifier = Modifier.heightIn(max = 380.dp),
+                    modifier = Modifier.heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
