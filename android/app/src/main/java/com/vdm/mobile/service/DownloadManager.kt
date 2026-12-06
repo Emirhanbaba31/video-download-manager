@@ -13,6 +13,7 @@ import com.vdm.mobile.data.MediaType
 import com.vdm.mobile.data.SettingsRepository
 import com.vdm.mobile.data.SubtitleTrack
 import com.vdm.mobile.engine.DownloadEngine
+import com.vdm.mobile.engine.FfmpegArgs
 import com.vdm.mobile.engine.MediaStoreExporter
 import com.vdm.mobile.engine.SubtitleHelper
 import kotlinx.coroutines.CoroutineScope
@@ -418,7 +419,7 @@ class DownloadManager(
                 return
             }
             val friendly = simplifyError(e)
-            Log.e(TAG, "Job ${job.id} failed: $friendly", e)
+            Log.e(TAG, "Job ${job.id} failed: $friendly\nRAW:\n${e.message}", e)
             updateJob(job.id) {
                 it.copy(
                     status = JobStatus.FAILED,
@@ -448,10 +449,11 @@ class DownloadManager(
 
     private fun simplifyError(e: Throwable): String {
         val raw = e.localizedMessage ?: e.message ?: "Bilinmeyen hata"
+        val tail = FfmpegArgs.diagnosticTail(raw, maxChars = 220)
         return when {
             raw.contains("HTTP Error 403", ignoreCase = true) ||
                 raw.contains("HTTP Error 410", ignoreCase = true) ->
-                "Bağlantı süresi doldu veya erişim reddedildi (403). Tarayıcıda videoyu yeniden oynatıp tekrar deneyin ya da yt-dlp'yi güncelleyin."
+                "Bağlantı süresi doldu veya erişim reddedildi (403). Tarayıcıda videoyu yeniden oynatıp tekrar deneyin ya da güncellemeleri kontrol edin."
             raw.contains("DRM", ignoreCase = true) ->
                 "Bu yayın DRM ile şifrelenmiş olduğu için indirilemez."
             raw.contains("Sign in", ignoreCase = true) || raw.contains("Private video", ignoreCase = true) ->
@@ -461,8 +463,13 @@ class DownloadManager(
                 "İnternet bağlantısı veya DNS çözümlenemedi."
             raw.contains("Unsupported URL", ignoreCase = true) ->
                 "Desteklenmeyen bağlantı biçimi. Tarayıcı sekmesinde açıp videoyu oynatarak deneyin."
-            else -> raw.lines().firstOrNull { it.contains("ERROR:", true) }?.take(180)
-                ?: raw.take(180)
+            raw.contains("exited with code 183", ignoreCase = true) ||
+                raw.contains("Invalid data found", ignoreCase = true) ||
+                raw.contains("allowed_extensions", ignoreCase = true) -> {
+                val base = "Akış verisi bozuk veya gizlenmiş segmentler içeriyor; tüm yedek motorlar denendi."
+                if (tail.isNotBlank()) "$base ($tail)" else base
+            }
+            else -> tail.ifBlank { raw.take(200) }
         }
     }
 

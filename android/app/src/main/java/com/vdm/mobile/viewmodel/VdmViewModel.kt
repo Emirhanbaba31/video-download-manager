@@ -24,7 +24,8 @@ import com.vdm.mobile.data.VideoPreview
 import com.vdm.mobile.data.VideoQuality
 import com.vdm.mobile.engine.MediaSniffer
 import com.vdm.mobile.engine.ProgressParser
-import com.vdm.mobile.engine.YtDlpUpdateOutcome
+import com.vdm.mobile.service.BundledEngineVersions
+import com.vdm.mobile.service.UpdateCenterUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,18 +42,13 @@ sealed interface PreviewUiState {
     data class Error(val message: String, val suggestBrowser: Boolean = false) : PreviewUiState
 }
 
-sealed interface YtDlpUpdateUiState {
-    data object Idle : YtDlpUpdateUiState
-    data object Updating : YtDlpUpdateUiState
-    data class Message(val text: String, val isError: Boolean = false) : YtDlpUpdateUiState
-}
-
 class VdmViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as VdmApplication
     private val settingsRepo = app.settingsRepository
     private val engine = app.downloadEngine
     private val manager = app.downloadManager
+    private val updateCoordinator = app.updateCoordinator
 
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -60,6 +56,9 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
     val engineInitState: StateFlow<EngineInitState> = app.engineInitState
     val jobs: StateFlow<List<DownloadJob>> = manager.jobs
     val library: StateFlow<List<MediaItem>> = manager.library
+    val updateCenterState: StateFlow<UpdateCenterUiState> = updateCoordinator.uiState
+    val availableAppVersion: StateFlow<String?> = updateCoordinator.availableVersionBadge
+    val bundledEngineVersions: StateFlow<BundledEngineVersions> = updateCoordinator.bundledVersions
 
     private val _selectedTab = MutableStateFlow(VdmTab.DOWNLOAD)
     val selectedTab: StateFlow<VdmTab> = _selectedTab.asStateFlow()
@@ -102,9 +101,6 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activePlayerItem = MutableStateFlow<MediaItem?>(null)
     val activePlayerItem: StateFlow<MediaItem?> = _activePlayerItem.asStateFlow()
-
-    private val _ytDlpUpdateState = MutableStateFlow<YtDlpUpdateUiState>(YtDlpUpdateUiState.Idle)
-    val ytDlpUpdateState: StateFlow<YtDlpUpdateUiState> = _ytDlpUpdateState.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -443,34 +439,12 @@ class VdmViewModel(application: Application) : AndroidViewModel(application) {
     fun setWifiOnly(v: Boolean) = viewModelScope.launch { settingsRepo.setWifiOnly(v) }
     fun setSpeedLimitKbps(kbps: Int) = viewModelScope.launch { settingsRepo.setSpeedLimitKbps(kbps) }
 
-    fun updateYtDlp() {
+    fun oneTapUpdateAll() {
         if (manager.hasActiveOrQueuedJobs()) {
-            showToast("Aktif indirmeler bitmeden çekirdek güncellenemez")
+            showToast("Aktif indirmeler bitmeden güncellenemez")
             return
         }
-        if (_ytDlpUpdateState.value is YtDlpUpdateUiState.Updating) return
-
-        viewModelScope.launch {
-            _ytDlpUpdateState.value = YtDlpUpdateUiState.Updating
-            val (outcome, detail) = engine.updateYtDlp()
-            when (outcome) {
-                YtDlpUpdateOutcome.UPDATED -> {
-                    app.refreshYtDlpVersion()
-                    val vLabel = detail?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                    _ytDlpUpdateState.value = YtDlpUpdateUiState.Message("yt-dlp güncellendi$vLabel")
-                }
-                YtDlpUpdateOutcome.ALREADY_UP_TO_DATE -> {
-                    app.refreshYtDlpVersion()
-                    _ytDlpUpdateState.value = YtDlpUpdateUiState.Message("yt-dlp zaten en güncel sürümde")
-                }
-                YtDlpUpdateOutcome.FAILED -> {
-                    _ytDlpUpdateState.value = YtDlpUpdateUiState.Message(
-                        text = "Güncelleme başarısız: ${detail ?: "Ağ hatası"}",
-                        isError = true
-                    )
-                }
-            }
-        }
+        updateCoordinator.oneTapUpdateAll()
     }
 
     fun showToast(message: String) {

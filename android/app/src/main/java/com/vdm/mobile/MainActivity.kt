@@ -87,7 +87,9 @@ class MainActivity : ComponentActivity() {
             val downloadPlaylist by viewModel.downloadPlaylist.collectAsStateWithLifecycle()
             val libraryFilter by viewModel.libraryFilter.collectAsStateWithLifecycle()
             val activePlayerItem by viewModel.activePlayerItem.collectAsStateWithLifecycle()
-            val ytDlpUpdateState by viewModel.ytDlpUpdateState.collectAsStateWithLifecycle()
+            val updateCenterState by viewModel.updateCenterState.collectAsStateWithLifecycle()
+            val availableAppVersion by viewModel.availableAppVersion.collectAsStateWithLifecycle()
+            val bundledEngineVersions by viewModel.bundledEngineVersions.collectAsStateWithLifecycle()
             val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
             val browserCurrentUrl by viewModel.browserCurrentUrl.collectAsStateWithLifecycle()
             val browserPendingUrl by viewModel.browserPendingUrl.collectAsStateWithLifecycle()
@@ -249,7 +251,9 @@ class MainActivity : ComponentActivity() {
                                     VdmTab.SETTINGS -> SettingsScreen(
                                         settings = settings,
                                         hasActiveDownloads = activeCount > 0,
-                                        updateState = ytDlpUpdateState,
+                                        updateState = updateCenterState,
+                                        availableAppVersion = availableAppVersion,
+                                        bundledVersions = bundledEngineVersions,
                                         onSurfaceMoodChange = viewModel::setSurfaceMood,
                                         onAccentThemeChange = viewModel::setAccentTheme,
                                         onDefaultQualityChange = viewModel::setDefaultVideoQuality,
@@ -260,7 +264,7 @@ class MainActivity : ComponentActivity() {
                                         onDefaultUseAria2cChange = viewModel::setDefaultUseAria2c,
                                         onWifiOnlyChange = viewModel::setWifiOnly,
                                         onSpeedLimitChange = viewModel::setSpeedLimitKbps,
-                                        onUpdateYtDlpClick = viewModel::updateYtDlp
+                                        onOneTapUpdateClick = viewModel::oneTapUpdateAll
                                     )
                                 }
                             }
@@ -272,6 +276,7 @@ class MainActivity : ComponentActivity() {
                         selectedTab = selectedTab,
                         activeQueueCount = activeCount,
                         detectedMediaCount = detectedBrowserMedia.size,
+                        hasAppUpdate = availableAppVersion != null,
                         onSelect = viewModel::selectTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
@@ -324,6 +329,7 @@ class MainActivity : ComponentActivity() {
         val app = application as VdmApplication
         app.downloadManager.resumePausedJobsIfNeeded()
         app.downloadManager.refreshLibraryExistence()
+        app.updateCoordinator.resumePendingInstallIfPermitted()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -48,7 +48,8 @@ enum class YtDlpUpdateOutcome {
 class DownloadEngine(
     private val context: Context,
     private val exporter: MediaStoreExporter,
-    private val engineReadyDeferred: CompletableDeferred<Result<Unit>>
+    private val engineReadyDeferred: CompletableDeferred<Result<Unit>>,
+    private val ffmpegRunner: FfmpegRunner = FfmpegRunner(context)
 ) {
     private val directDownloader = DirectDownloader()
 
@@ -129,13 +130,15 @@ class DownloadEngine(
         onProgress(lastEvent)
 
         val isRawMedia = job.request.isSniffedStream || MediaSniffer.isRawDirectMediaUrl(job.request.url)
-        val isHlsOrDash = job.request.streamKind == "HLS" ||
-            job.request.streamKind == "DASH" ||
-            MediaSniffer.isStreamUrl(job.request.url)
+        val isHls = isHlsRequest(job)
+        val isDash = !isHls && isDashRequest(job)
+        val isHlsOrDash = isHls || isDash
 
         val useAria2c = job.request.useAria2c &&
             settings.useAria2c &&
             !isHlsOrDash
+
+        val supportsExtensionPicky = if (isHls) ffmpegRunner.supportsExtensionPicky() else false
 
         try {
             val callback: (Float, Long, String) -> Unit = { progressPct, etaSec, line ->
@@ -166,7 +169,7 @@ class DownloadEngine(
                 throw InterruptedException("İndirme iptal edildi")
             }
 
-            // Tier 1: yt-dlp (native HLS/DASH -N 4 or standard/aria2c)
+            // Tier 1: yt-dlp native (HLS/DASH -N 4 with hardened ffmpeg_i args & --hls-use-mpegts, or standard/aria2c)
             val tier1Request = buildRequest(
                 job = job,
                 settings = settings,
@@ -174,103 +177,150 @@ class DownloadEngine(
                 cookiesFile = cookiesFile,
                 enableAria2c = useAria2c,
                 isRawMedia = isRawMedia,
-                isHlsOrDash = isHlsOrDash,
-                useFfmpegDownloader = false
+                isHls = isHls,
+                isDash = isDash,
+                useFfmpegDownloader = false,
+                concurrency = 4,
+                supportsExtensionPicky = supportsExtensionPicky
             )
 
             var directFallbackFile: File? = null
+            var salvagedFiles: List<File>? = null
 
             try {
                 YoutubeDL.getInstance().execute(tier1Request, job.id, callback)
-            } catch (e: Throwable) {
+            } catch (e1: Throwable) {
                 if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
-                val msg = e.message.orEmpty()
-                if (isPermanentFailure(msg)) {
-                    throw e
+                val msg1 = e1.message.orEmpty()
+                val kind1 = FfmpegArgs.classifyFailure(msg1)
+                Log.w(TAG, "Tier 1 failed for ${job.id} ($kind1): ${FfmpegArgs.diagnosticTail(msg1)}")
+
+                if (kind1 == FailureKind.PERMANENT) {
+                    throw e1
                 }
 
-                // Clean partial temp fragments (keep cookiesFile intact!)
-                cleanWorkDirKeepingCookies(workDir, cookiesFile)
+                // Salvage check BEFORE wiping workDir: ONLY on postprocess failures (Fixup/Merge),
+                // never on network/audio failures (which could leave video-only or partial streams).
+                val candidateFiles = resolveOutputFiles(workDir, cookiesFile)
+                if (kind1 == FailureKind.POSTPROCESS && candidateFiles.isNotEmpty()) {
+                    Log.i(
+                        TAG,
+                        "Salvaging ${candidateFiles.size} file(s) after Tier 1 POSTPROCESS failure"
+                    )
+                    salvagedFiles = salvageOrRemuxOutputs(
+                        files = candidateFiles,
+                        workDir = workDir,
+                        job = job,
+                        isCancelled = isCancelled,
+                        onProgress = onProgress
+                    )
+                }
 
-                when {
-                    // Fallback A: aria2c failed -> retry with native yt-dlp
-                    useAria2c && (msg.contains("aria2c", true) || msg.contains("external downloader", true) || msg.contains("exited with code", true)) -> {
-                        Log.w(TAG, "aria2c failed for ${job.id}, falling back to native yt-dlp: $msg")
-                        onProgress(
-                            lastEvent.copy(
-                                status = JobStatus.DOWNLOADING,
-                                progress = -1f,
-                                phaseLabel = "Standart motora geçiliyor…",
-                                speedText = "",
-                                etaText = ""
+                if (salvagedFiles.isNullOrEmpty()) {
+                    // Clean partial temp fragments (keep cookiesFile intact!)
+                    cleanWorkDirKeepingCookies(workDir, cookiesFile)
+
+                    when {
+                        // Fallback A: aria2c explicitly failed -> retry with native yt-dlp
+                        useAria2c && kind1 == FailureKind.ARIA2 -> {
+                            Log.w(TAG, "aria2c failed for ${job.id}, falling back to native yt-dlp")
+                            onProgress(
+                                lastEvent.copy(
+                                    status = JobStatus.DOWNLOADING,
+                                    progress = -1f,
+                                    phaseLabel = "Standart motora geçiliyor…",
+                                    speedText = "",
+                                    etaText = ""
+                                )
                             )
-                        )
-                        if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
-                        val nativeReq = buildRequest(
-                            job = job,
-                            settings = settings,
-                            workDir = workDir,
-                            cookiesFile = cookiesFile,
-                            enableAria2c = false,
-                            isRawMedia = isRawMedia,
-                            isHlsOrDash = isHlsOrDash,
-                            useFfmpegDownloader = false
-                        )
-                        try {
-                            YoutubeDL.getInstance().execute(nativeReq, job.id, callback)
-                        } catch (e2: Throwable) {
                             if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
-                            if (isRawMedia && !isHlsOrDash &&
-                                (job.request.mediaType == MediaType.VIDEO || job.request.streamKind == "Ses") &&
-                                !isPermanentFailure(e2.message.orEmpty())
-                            ) {
-                                cleanWorkDirKeepingCookies(workDir, cookiesFile)
-                                directFallbackFile = runDirectHttpFallback(job, settings, workDir, isCancelled, onProgress)
-                            } else {
-                                throw e2
+                            val nativeReq = buildRequest(
+                                job = job,
+                                settings = settings,
+                                workDir = workDir,
+                                cookiesFile = cookiesFile,
+                                enableAria2c = false,
+                                isRawMedia = isRawMedia,
+                                isHls = isHls,
+                                isDash = isDash,
+                                useFfmpegDownloader = false,
+                                concurrency = 4,
+                                supportsExtensionPicky = supportsExtensionPicky
+                            )
+                            try {
+                                YoutubeDL.getInstance().execute(nativeReq, job.id, callback)
+                            } catch (e2: Throwable) {
+                                if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+                                val kind2 = FfmpegArgs.classifyFailure(e2.message.orEmpty())
+                                if (isRawMedia && !isHlsOrDash &&
+                                    (job.request.mediaType == MediaType.VIDEO || job.request.streamKind == "Ses") &&
+                                    kind2 != FailureKind.PERMANENT
+                                ) {
+                                    cleanWorkDirKeepingCookies(workDir, cookiesFile)
+                                    directFallbackFile = runDirectHttpFallback(job, settings, workDir, isCancelled, onProgress)
+                                } else {
+                                    throw e2
+                                }
                             }
                         }
-                    }
 
-                    // Fallback B (Tier 2): HLS/DASH failed in yt-dlp native -> retry via embedded FFmpeg downloader
-                    isHlsOrDash -> {
-                        Log.w(TAG, "yt-dlp native HLS/DASH failed for ${job.id}, trying FFmpeg downloader: $msg")
-                        onProgress(
-                            lastEvent.copy(
-                                status = JobStatus.DOWNLOADING,
-                                progress = -1f,
-                                phaseLabel = "FFmpeg akış motoruna geçiliyor…",
-                                speedText = "",
-                                etaText = ""
+                        // Fallback B (Tier 2 & Tier 3): HLS/DASH -> Hardened FFmpeg downloader -> Sequential yt-dlp (-N 1)
+                        isHlsOrDash -> {
+                            val tier2Tail = tryTier2AndTier3HlsDash(
+                                job = job,
+                                settings = settings,
+                                workDir = workDir,
+                                cookiesFile = cookiesFile,
+                                isHls = isHls,
+                                isDash = isDash,
+                                supportsExtensionPicky = supportsExtensionPicky,
+                                tier1Msg = msg1,
+                                callback = callback,
+                                lastEvent = lastEvent,
+                                isCancelled = isCancelled,
+                                onProgress = onProgress
                             )
-                        )
-                        if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
-                        val ffmpegReq = buildRequest(
-                            job = job,
-                            settings = settings,
-                            workDir = workDir,
-                            cookiesFile = cookiesFile,
-                            enableAria2c = false,
-                            isRawMedia = true,
-                            isHlsOrDash = true,
-                            useFfmpegDownloader = true
-                        )
-                        YoutubeDL.getInstance().execute(ffmpegReq, job.id, callback)
-                    }
+                            if (tier2Tail != null) {
+                                salvagedFiles = tier2Tail
+                            }
+                        }
 
-                    // Fallback C (Tier 3): Direct progressive MP4/WEBM/MP3 failed in yt-dlp -> direct OkHttp streaming
-                    // Skip when user requested audio extraction from a video stream (needs FFmpeg transcode)
-                    isRawMedia && (job.request.mediaType == MediaType.VIDEO || job.request.streamKind == "Ses") -> {
-                        Log.w(TAG, "yt-dlp failed for direct media ${job.id}, trying OkHttp DirectDownloader: $msg")
-                        directFallbackFile = runDirectHttpFallback(job, settings, workDir, isCancelled, onProgress)
-                    }
+                        // Fallback C (Tier 3): Direct progressive MP4/WEBM/MP3 -> OkHttp streaming
+                        isRawMedia && (job.request.mediaType == MediaType.VIDEO || job.request.streamKind == "Ses") -> {
+                            Log.w(TAG, "yt-dlp failed for direct media ${job.id}, trying OkHttp DirectDownloader")
+                            directFallbackFile = runDirectHttpFallback(job, settings, workDir, isCancelled, onProgress)
+                        }
 
-                    else -> throw e
+                        else -> throw e1
+                    }
                 }
             }
 
             if (isCancelled()) {
                 throw InterruptedException("İndirme iptal edildi")
+            }
+
+            val rawOutputs = when {
+                directFallbackFile != null && directFallbackFile.exists() -> listOf(directFallbackFile)
+                !salvagedFiles.isNullOrEmpty() -> salvagedFiles
+                else -> resolveOutputFiles(workDir, cookiesFile)
+            }
+            if (rawOutputs.isEmpty()) {
+                throw IOException("İndirme tamamlandı ancak çıktı dosyası bulunamadı")
+            }
+
+            // Ensure any raw MPEG-TS output (from --hls-use-mpegts or disguised segments) is cleanly remuxed
+            // to MP4 -> MKV -> raw .ts before exporting to gallery.
+            val finalOutputs = if (salvagedFiles != null || directFallbackFile != null) {
+                rawOutputs
+            } else {
+                salvageOrRemuxOutputs(
+                    files = rawOutputs,
+                    workDir = workDir,
+                    job = job,
+                    isCancelled = isCancelled,
+                    onProgress = onProgress
+                ).ifEmpty { rawOutputs }
             }
 
             onProgress(
@@ -283,19 +333,10 @@ class DownloadEngine(
                 )
             )
 
-            val outputFiles = if (directFallbackFile != null && directFallbackFile.exists()) {
-                listOf(directFallbackFile)
-            } else {
-                resolveOutputFiles(workDir, cookiesFile)
-            }
-            if (outputFiles.isEmpty()) {
-                throw IOException("İndirme tamamlandı ancak çıktı dosyası bulunamadı")
-            }
-
             val exported = mutableListOf<ExportedItemResult>()
-            for ((index, file) in outputFiles.withIndex()) {
+            for ((index, file) in finalOutputs.withIndex()) {
                 val actualMediaType = SubtitleHelper.detectMediaType(file.name, job.request.mediaType)
-                val desiredName = if (outputFiles.size == 1 && job.request.title.isNotBlank()) {
+                val desiredName = if (finalOutputs.size == 1 && job.request.title.isNotBlank()) {
                     job.request.title
                 } else {
                     file.nameWithoutExtension.replace(Regex("""\s*\[[^]]+]$"""), "").ifBlank {
@@ -326,6 +367,292 @@ class DownloadEngine(
         }
     }
 
+    /**
+     * Runs Tier 2 (hardened FFmpeg HLS/DASH downloader) and, if needed, Tier 3 (sequential native
+     * yt-dlp with `-N 1`, bypassing FFmpeg's HLS demuxer and CDN parallel-connection throttling).
+     * Returns salvaged files if recovered locally, or null when normal output resolution should run.
+     */
+    private fun tryTier2AndTier3HlsDash(
+        job: DownloadJob,
+        settings: AppSettings,
+        workDir: File,
+        cookiesFile: File?,
+        isHls: Boolean,
+        isDash: Boolean,
+        supportsExtensionPicky: Boolean,
+        tier1Msg: String,
+        callback: (Float, Long, String) -> Unit,
+        lastEvent: EngineProgressEvent,
+        isCancelled: () -> Boolean,
+        onProgress: (EngineProgressEvent) -> Unit
+    ): List<File>? {
+        Log.w(TAG, "Tier 2: trying hardened FFmpeg downloader for ${job.id}")
+        onProgress(
+            lastEvent.copy(
+                status = JobStatus.DOWNLOADING,
+                progress = -1f,
+                phaseLabel = "FFmpeg akış motoruna geçiliyor…",
+                speedText = "",
+                etaText = ""
+            )
+        )
+        if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+
+        val tier2Req = buildRequest(
+            job = job,
+            settings = settings,
+            workDir = workDir,
+            cookiesFile = cookiesFile,
+            enableAria2c = false,
+            isRawMedia = true,
+            isHls = isHls,
+            isDash = isDash,
+            useFfmpegDownloader = true,
+            concurrency = 1,
+            supportsExtensionPicky = supportsExtensionPicky
+        )
+
+        val tier2Error: Throwable = try {
+            YoutubeDL.getInstance().execute(tier2Req, job.id, callback)
+            return null
+        } catch (e2: Throwable) {
+            if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+            e2
+        }
+
+        val msg2 = tier2Error.message.orEmpty()
+        val kind2 = FfmpegArgs.classifyFailure(msg2)
+        Log.w(TAG, "Tier 2 failed for ${job.id} ($kind2): ${FfmpegArgs.diagnosticTail(msg2)}")
+
+        // Check if Tier 2 failed only in postprocess before wiping
+        val t2Candidates = resolveOutputFiles(workDir, cookiesFile)
+        if (kind2 == FailureKind.POSTPROCESS && t2Candidates.isNotEmpty()) {
+            val recovered = salvageOrRemuxOutputs(t2Candidates, workDir, job, isCancelled, onProgress)
+            if (recovered.isNotEmpty()) return recovered
+        }
+
+        if (kind2 == FailureKind.PERMANENT) {
+            throw tier2Error
+        }
+
+        // Tier 3: sequential native yt-dlp (-N 1), avoiding FFmpeg HLS demuxer and CDN parallel throttling
+        cleanWorkDirKeepingCookies(workDir, cookiesFile)
+        Log.w(TAG, "Tier 3: trying sequential native yt-dlp (-N 1) for ${job.id}")
+        onProgress(
+            lastEvent.copy(
+                status = JobStatus.DOWNLOADING,
+                progress = -1f,
+                phaseLabel = "Tek kanallı güvenli akışa geçiliyor…",
+                speedText = "",
+                etaText = ""
+            )
+        )
+        if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+
+        val tier3Req = buildRequest(
+            job = job,
+            settings = settings,
+            workDir = workDir,
+            cookiesFile = cookiesFile,
+            enableAria2c = false,
+            isRawMedia = true,
+            isHls = isHls,
+            isDash = isDash,
+            useFfmpegDownloader = false,
+            concurrency = 1,
+            supportsExtensionPicky = supportsExtensionPicky
+        )
+
+        try {
+            YoutubeDL.getInstance().execute(tier3Req, job.id, callback)
+            return null
+        } catch (e3: Throwable) {
+            if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+            val msg3 = e3.message.orEmpty()
+            val kind3 = FfmpegArgs.classifyFailure(msg3)
+            Log.w(TAG, "Tier 3 failed for ${job.id} ($kind3): ${FfmpegArgs.diagnosticTail(msg3)}")
+
+            val t3Candidates = resolveOutputFiles(workDir, cookiesFile)
+            if (kind3 == FailureKind.POSTPROCESS && t3Candidates.isNotEmpty()) {
+                val recovered = salvageOrRemuxOutputs(t3Candidates, workDir, job, isCancelled, onProgress)
+                if (recovered.isNotEmpty()) return recovered
+            }
+
+            // Preserve diagnostic tails from all tiers so the root cause is never lost
+            val t1Tail = FfmpegArgs.diagnosticTail(tier1Msg, 140)
+            val t2Tail = FfmpegArgs.diagnosticTail(msg2, 140)
+            val t3Tail = FfmpegArgs.diagnosticTail(msg3, 140)
+            val combined = buildList {
+                if (t1Tail.isNotBlank()) add("T1: $t1Tail")
+                if (t2Tail.isNotBlank() && t2Tail != t1Tail) add("T2: $t2Tail")
+                if (t3Tail.isNotBlank() && t3Tail != t2Tail && t3Tail != t1Tail) add("T3: $t3Tail")
+            }.joinToString("\n")
+            throw IOException(combined.ifBlank { msg2.ifBlank { tier1Msg } }, e3)
+        }
+    }
+
+    /**
+     * Converts finished MPEG-TS files (including disguised PNG/JPEG-prefixed TS streams) or unmerged
+     * video+audio pairs into MP4 -> MKV -> raw `.ts` without deleting the source until the output
+     * is verified (> 0 bytes and >= 50% of source size).
+     */
+    private fun salvageOrRemuxOutputs(
+        files: List<File>,
+        workDir: File,
+        job: DownloadJob,
+        isCancelled: () -> Boolean,
+        onProgress: (EngineProgressEvent) -> Unit
+    ): List<File> {
+        if (files.isEmpty()) return emptyList()
+        if (job.request.mediaType == MediaType.AUDIO) return files
+
+        // Case 1: Separate video + audio files left unmerged after a postprocess failure
+        // (including YouTube pairs like .mp4 video + .webm opus audio where both look like VIDEO)
+        if (files.size == 2) {
+            val explicitVideo = files.firstOrNull { SubtitleHelper.detectMediaType(it.name, MediaType.VIDEO) == MediaType.VIDEO }
+            val explicitAudio = files.firstOrNull { SubtitleHelper.detectMediaType(it.name, MediaType.VIDEO) == MediaType.AUDIO }
+            val (videoFile, audioFile) = if (explicitVideo != null && explicitAudio != null && explicitVideo != explicitAudio) {
+                explicitVideo to explicitAudio
+            } else {
+                val bySize = files.sortedByDescending { it.length() }
+                bySize[0] to bySize[1]
+            }
+            val merged = tryMergePairLocally(videoFile, audioFile, workDir, job, isCancelled, onProgress)
+            if (merged != null) return listOf(merged)
+        }
+
+        // Case 2: Inspect each file; remux if MPEG-TS (by bytes or .ts ext)
+        val result = mutableListOf<File>()
+        for (file in files) {
+            if (isCancelled()) throw InterruptedException("İndirme iptal edildi")
+            val isTs = file.extension.equals("ts", ignoreCase = true) || FfmpegArgs.isMpegTsFile(file)
+            if (!isTs) {
+                result.add(file)
+                continue
+            }
+
+            onProgress(
+                EngineProgressEvent(
+                    status = JobStatus.MERGING,
+                    progress = -1f,
+                    phaseLabel = "Video paketi dönüştürülüyor…",
+                    speedText = "",
+                    etaText = "",
+                    downloadedBytes = file.length(),
+                    totalBytes = file.length()
+                )
+            )
+
+            val converted = remuxTsWithFallbacks(file, workDir, job, isCancelled)
+            result.add(converted)
+        }
+        return result
+    }
+
+    private fun tryMergePairLocally(
+        videoFile: File,
+        audioFile: File,
+        workDir: File,
+        job: DownloadJob,
+        isCancelled: () -> Boolean,
+        onProgress: (EngineProgressEvent) -> Unit
+    ): File? {
+        onProgress(
+            EngineProgressEvent(
+                status = JobStatus.MERGING,
+                progress = -1f,
+                phaseLabel = "Video ve ses birleştiriliyor…",
+                speedText = "",
+                etaText = "",
+                downloadedBytes = videoFile.length() + audioFile.length(),
+                totalBytes = videoFile.length() + audioFile.length()
+            )
+        )
+        val isTsVideo = videoFile.extension.equals("ts", ignoreCase = true) || FfmpegArgs.isMpegTsFile(videoFile)
+        val minExpectedBytes = ((videoFile.length() + audioFile.length()) * 0.50).toLong().coerceAtLeast(1L)
+        val containers = preferredContainers(job.request.videoContainer)
+
+        for (container in containers) {
+            val outFile = File(workDir, "${videoFile.nameWithoutExtension}_merged.${container.key}")
+            if (outFile.exists()) outFile.delete()
+            val run = ffmpegRunner.mergeVideoAudio(
+                jobId = job.id,
+                videoFile = videoFile,
+                audioFile = audioFile,
+                output = outFile,
+                container = container,
+                forceMpegtsVideo = isTsVideo,
+                isCancelled = isCancelled
+            )
+            if (run.isSuccess && outFile.exists() && outFile.length() >= minExpectedBytes) {
+                videoFile.delete()
+                audioFile.delete()
+                return outFile
+            }
+            outFile.delete()
+            Log.w(TAG, "Local merge to ${container.key} failed (code ${run.exitCode}): ${run.outputTail.takeLast(200)}")
+        }
+        return null
+    }
+
+    private fun remuxTsWithFallbacks(
+        source: File,
+        workDir: File,
+        job: DownloadJob,
+        isCancelled: () -> Boolean
+    ): File {
+        val minExpectedBytes = (source.length() * 0.50).toLong().coerceAtLeast(1L)
+        val containers = preferredContainers(job.request.videoContainer)
+
+        for (container in containers) {
+            val outFile = File(workDir, "${source.nameWithoutExtension}_remux.${container.key}")
+            if (outFile.exists()) outFile.delete()
+            val run = ffmpegRunner.remux(
+                jobId = job.id,
+                input = source,
+                output = outFile,
+                container = container,
+                forceMpegts = true,
+                isCancelled = isCancelled
+            )
+            if (run.isSuccess && outFile.exists() && outFile.length() >= minExpectedBytes) {
+                source.delete()
+                return outFile
+            }
+            outFile.delete()
+            Log.w(TAG, "Local TS->${container.key} remux failed (code ${run.exitCode}): ${run.outputTail.takeLast(200)}")
+        }
+
+        // Last resort: keep raw MPEG-TS intact so the user still gets a playable video!
+        if (!source.extension.equals("ts", ignoreCase = true)) {
+            val rawTs = File(workDir, "${source.nameWithoutExtension}.ts")
+            if (source.renameTo(rawTs)) return rawTs
+        }
+        return source
+    }
+
+    private fun preferredContainers(requested: VideoContainer): List<VideoContainer> {
+        return when (requested) {
+            VideoContainer.MP4 -> listOf(VideoContainer.MP4, VideoContainer.MKV)
+            VideoContainer.MKV -> listOf(VideoContainer.MKV, VideoContainer.MP4)
+            VideoContainer.WEBM -> listOf(VideoContainer.MKV, VideoContainer.MP4)
+        }
+    }
+
+    private fun isHlsRequest(job: DownloadJob): Boolean {
+        if (job.request.streamKind.equals("HLS", ignoreCase = true)) return true
+        val lower = job.request.url.lowercase()
+        return lower.contains(".m3u8") ||
+            lower.contains("format=m3u8") ||
+            lower.contains("/master.txt") ||
+            lower.contains("/playlist.txt")
+    }
+
+    private fun isDashRequest(job: DownloadJob): Boolean {
+        if (job.request.streamKind.equals("DASH", ignoreCase = true)) return true
+        return job.request.url.lowercase().contains(".mpd")
+    }
+
     private fun runDirectHttpFallback(
         job: DownloadJob,
         settings: AppSettings,
@@ -347,16 +674,6 @@ class DownloadEngine(
         return directDownloader.download(job, settings, workDir, isCancelled, onProgress)
     }
 
-    private fun isPermanentFailure(msg: String): Boolean {
-        return msg.contains("HTTP Error 401", ignoreCase = true) ||
-            msg.contains("HTTP Error 403", ignoreCase = true) ||
-            msg.contains("HTTP Error 404", ignoreCase = true) ||
-            msg.contains("HTTP Error 410", ignoreCase = true) ||
-            msg.contains("DRM", ignoreCase = true) ||
-            msg.contains("Sign in", ignoreCase = true) ||
-            msg.contains("Private video", ignoreCase = true)
-    }
-
     private fun cleanWorkDirKeepingCookies(workDir: File, cookiesFile: File?) {
         workDir.listFiles()?.forEach { f ->
             if (cookiesFile == null || f.absolutePath != cookiesFile.absolutePath) {
@@ -372,10 +689,15 @@ class DownloadEngine(
         cookiesFile: File?,
         enableAria2c: Boolean,
         isRawMedia: Boolean,
-        isHlsOrDash: Boolean,
-        useFfmpegDownloader: Boolean
+        isHls: Boolean,
+        isDash: Boolean,
+        useFfmpegDownloader: Boolean,
+        concurrency: Int,
+        supportsExtensionPicky: Boolean
     ): YoutubeDLRequest {
         val req = job.request
+        val isHlsOrDash = isHls || isDash
+
         return YoutubeDLRequest(req.url).apply {
             addOption("-o", File(workDir, "%(title).100B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
@@ -383,16 +705,28 @@ class DownloadEngine(
             addOption("--progress")
             addOption("--progress-template", ProgressParser.PROGRESS_TEMPLATE)
             addOption("--socket-timeout", "25")
-            addOption("--retries", "4")
-            addOption("--fragment-retries", "8")
+            addOption("--retries", "6")
+            addOption("--fragment-retries", "10")
 
             if (isRawMedia) {
                 // Prevent site extractors from mis-handling raw CDN .m3u8 / .mp4 URLs
                 addOption("--force-generic-extractor")
             }
 
-            if (isHlsOrDash) {
-                addOption("-N", "4")
+            if (isHls) {
+                // Keep MPEG-TS container during download so we remux cleanly with -f mpegts ourselves
+                addOption("--hls-use-mpegts")
+                // Never abort the whole download on FixupM3u8 warnings — our local remuxer handles it
+                addOption("--fixup", "warn")
+                // Always harden FFmpeg input args even in Tier 1 (in case yt-dlp hands off HLS to ffmpeg)
+                addOption("--downloader-args", "ffmpeg_i:${FfmpegArgs.hlsInputArgs(supportsExtensionPicky)}")
+            } else if (isDash) {
+                addOption("--fixup", "warn")
+                addOption("--downloader-args", "ffmpeg_i:${FfmpegArgs.dashInputArgs()}")
+            }
+
+            if (isHlsOrDash && !useFfmpegDownloader && concurrency > 1) {
+                addOption("-N", concurrency.toString())
             }
 
             if (req.downloadPlaylist && !isRawMedia) {
@@ -412,7 +746,7 @@ class DownloadEngine(
                     }
                 }
             } else if (isRawMedia) {
-                // Clean, reliable format selection for sniffed HLS/DASH/MP4 streams (no failing thumbnail postprocessors)
+                // Clean, reliable format selection for sniffed HLS/DASH/MP4 streams
                 val maxH = req.videoQuality.maxHeight
                 if (maxH != null) {
                     addOption("-S", "res:$maxH")
@@ -497,9 +831,12 @@ class DownloadEngine(
             SubtitleHelper.SUBTITLE_EXTS
         return workDir.listFiles()
             ?.filter {
+                val lowerName = it.name.lowercase()
                 it.isFile &&
                     it.length() > 0L &&
                     it.extension.lowercase() !in ignoredExts &&
+                    !lowerName.contains(".part") &&
+                    !lowerName.contains(".temp.") &&
                     (cookiesFile == null || it.absolutePath != cookiesFile.absolutePath)
             }
             ?.sortedBy { it.lastModified() }
@@ -508,6 +845,7 @@ class DownloadEngine(
 
     fun cancel(jobId: String): Boolean {
         directDownloader.cancel(jobId)
+        ffmpegRunner.cancel(jobId)
         return runCatching {
             YoutubeDL.getInstance().destroyProcessById(jobId)
         }.onFailure {

@@ -187,7 +187,9 @@ data class AppSettings(
     val useAria2c: Boolean = true,
     val wifiOnly: Boolean = false,
     val speedLimitKbps: Int = 0, // 0 = sınırsız
-    val ytDlpVersion: String = ""
+    val ytDlpVersion: String = "",
+    val lastUpdateCheckMs: Long = 0L,
+    val latestMobileTag: String = ""
 )
 
 enum class LibraryFilter(val label: String) {

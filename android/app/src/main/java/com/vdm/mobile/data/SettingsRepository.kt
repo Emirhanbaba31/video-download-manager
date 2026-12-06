@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,8 @@ class SettingsRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val SPEED_LIMIT_KBPS = intPreferencesKey("speed_limit_kbps")
         val YTDLP_VERSION = stringPreferencesKey("ytdlp_version")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val LATEST_MOBILE_TAG = stringPreferencesKey("latest_mobile_tag")
     }
 
     val settingsFlow: Flow<AppSettings> = context.vdmDataStore.data
@@ -55,7 +58,9 @@ class SettingsRepository(private val context: Context) {
                 useAria2c = prefs[Keys.USE_ARIA2C] ?: true,
                 wifiOnly = prefs[Keys.WIFI_ONLY] ?: false,
                 speedLimitKbps = prefs[Keys.SPEED_LIMIT_KBPS] ?: 0,
-                ytDlpVersion = prefs[Keys.YTDLP_VERSION] ?: ""
+                ytDlpVersion = prefs[Keys.YTDLP_VERSION] ?: "",
+                lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+                latestMobileTag = prefs[Keys.LATEST_MOBILE_TAG] ?: ""
             )
         }
 
@@ -107,5 +112,12 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setYtDlpVersion(version: String) {
         context.vdmDataStore.edit { it[Keys.YTDLP_VERSION] = version }
+    }
+
+    suspend fun setUpdateCheckMeta(checkedAtMs: Long, latestTag: String) {
+        context.vdmDataStore.edit {
+            it[Keys.LAST_UPDATE_CHECK_MS] = checkedAtMs
+            it[Keys.LATEST_MOBILE_TAG] = latestTag
+        }
     }
 }

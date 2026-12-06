@@ -194,6 +194,7 @@ class MediaStoreExporter(private val context: Context) {
         return when (ext.lowercase()) {
             "mp4", "m4v" -> "video/mp4"
             "mkv" -> "video/x-matroska"
+            "ts" -> "video/mp2t"
             "webm" -> if (mediaType == MediaType.AUDIO) "audio/webm" else "video/webm"
             "mov" -> "video/quicktime"
             "mp3" -> "audio/mpeg"

@@ -150,6 +150,7 @@ fun FloatingSpatialDock(
     selectedTab: VdmTab,
     activeQueueCount: Int,
     detectedMediaCount: Int = 0,
+    hasAppUpdate: Boolean = false,
     onSelect: (VdmTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -220,14 +221,21 @@ fun FloatingSpatialDock(
                                 modifier = Modifier.size(20.dp)
                             )
                             val showDot = (tab == VdmTab.QUEUE && activeQueueCount > 0) ||
-                                (tab == VdmTab.BROWSER && detectedMediaCount > 0)
+                                (tab == VdmTab.BROWSER && detectedMediaCount > 0) ||
+                                (tab == VdmTab.SETTINGS && hasAppUpdate)
                             if (showDot) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(if (tab == VdmTab.BROWSER) c.success else c.accent)
+                                        .background(
+                                            when (tab) {
+                                                VdmTab.BROWSER -> c.success
+                                                VdmTab.SETTINGS -> c.warning
+                                                else -> c.accent
+                                            }
+                                        )
                                 )
                             }
                         }

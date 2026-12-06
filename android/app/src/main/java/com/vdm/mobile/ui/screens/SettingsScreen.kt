@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,12 +42,14 @@ import com.vdm.mobile.data.AudioFormat
 import com.vdm.mobile.data.SurfaceMood
 import com.vdm.mobile.data.VideoContainer
 import com.vdm.mobile.data.VideoQuality
+import com.vdm.mobile.engine.ProgressParser
+import com.vdm.mobile.service.BundledEngineVersions
+import com.vdm.mobile.service.UpdateCenterUiState
 import com.vdm.mobile.ui.components.AetherGlassCard
 import com.vdm.mobile.ui.components.AetherPillChip
 import com.vdm.mobile.ui.components.AetherPrimaryButton
 import com.vdm.mobile.ui.theme.LocalAetherColors
 import com.vdm.mobile.ui.theme.accentPaletteFor
-import com.vdm.mobile.viewmodel.YtDlpUpdateUiState
 
 private val SPEED_LIMIT_OPTIONS = listOf(
     0 to "Sınırsız",
@@ -60,7 +63,9 @@ private val SPEED_LIMIT_OPTIONS = listOf(
 fun SettingsScreen(
     settings: AppSettings,
     hasActiveDownloads: Boolean,
-    updateState: YtDlpUpdateUiState,
+    updateState: UpdateCenterUiState,
+    availableAppVersion: String?,
+    bundledVersions: BundledEngineVersions,
     onSurfaceMoodChange: (SurfaceMood) -> Unit,
     onAccentThemeChange: (AccentTheme) -> Unit,
     onDefaultQualityChange: (VideoQuality) -> Unit,
@@ -71,7 +76,7 @@ fun SettingsScreen(
     onDefaultUseAria2cChange: (Boolean) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
-    onUpdateYtDlpClick: () -> Unit
+    onOneTapUpdateClick: () -> Unit
 ) {
     val c = LocalAetherColors.current
 
@@ -300,70 +305,157 @@ fun SettingsScreen(
             }
         }
 
-        // One-Tap yt-dlp Core Updater
+        // Unified One-Tap Update Center
         item {
             AetherGlassCard(cornerRadius = 22.dp) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "yt-dlp Çekirdek Motoru",
+                                text = "Güncelleme Merkezi",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = c.textPrimary
                             )
                             Text(
-                                text = "Sürüm: ${settings.ytDlpVersion.ifBlank { "Gömülü" }} • Kanal: Nightly",
+                                text = "Uygulama ve tüm gömülü motorlar tek dokunuşla güncel tutulur",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = c.textMuted
+                                color = c.textSecondary
                             )
+                        }
+                        if (availableAppVersion != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(c.warning.copy(alpha = 0.16f))
+                                    .border(1.dp, c.warning.copy(alpha = 0.45f), CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "v$availableAppVersion",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = c.warning
+                                )
+                            }
                         }
                     }
 
-                    Text(
-                        text = "APK güncellemeden YouTube ve diğer sitelerdeki değişikliklere anında uyum sağlamak için tek dokunuşla çekirdeği güncelleyin.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.textSecondary
-                    )
+                    // Component version status rows
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        UpdateComponentRow(
+                            label = "VDM Mobile Uygulaması",
+                            value = if (availableAppVersion != null) {
+                                "v${BuildConfig.VERSION_NAME} → v$availableAppVersion"
+                            } else {
+                                "v${BuildConfig.VERSION_NAME}"
+                            },
+                            highlight = availableAppVersion != null
+                        )
+                        UpdateComponentRow(
+                            label = "yt-dlp Çekirdeği",
+                            value = "${settings.ytDlpVersion.ifBlank { "Gömülü" }} • Nightly",
+                            highlight = false
+                        )
+                        UpdateComponentRow(
+                            label = "FFmpeg & aria2c",
+                            value = buildString {
+                                val ff = bundledVersions.ffmpegVersion.ifBlank { "Gömülü" }
+                                val ar = bundledVersions.aria2Version.ifBlank { "Gömülü" }
+                                append("FFmpeg $ff · aria2 $ar (APK ile güncellenir)")
+                            },
+                            highlight = false
+                        )
+                    }
 
-                    if (updateState is YtDlpUpdateUiState.Updating) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 6.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = c.accent
-                            )
-                            Spacer(Modifier.width(10.dp))
+                    when (updateState) {
+                        is UpdateCenterUiState.UpdatingCore -> {
+                            UpdateBusyRow("yt-dlp Nightly çekirdeği güncelleniyor…")
+                        }
+                        is UpdateCenterUiState.CheckingApp -> {
+                            UpdateBusyRow("GitHub üzerinden yeni VDM sürümü kontrol ediliyor…")
+                        }
+                        is UpdateCenterUiState.DownloadingApk -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val pctText = if (updateState.fraction >= 0f) {
+                                    "%${(updateState.fraction * 100f).toInt()}"
+                                } else {
+                                    "…"
+                                }
+                                val sizeText = if (updateState.totalBytes > 0L) {
+                                    "${ProgressParser.formatBytes(updateState.downloadedBytes)} / ${ProgressParser.formatBytes(updateState.totalBytes)}"
+                                } else {
+                                    ProgressParser.formatBytes(updateState.downloadedBytes)
+                                }
+                                Text(
+                                    text = "VDM v${updateState.versionName} indiriliyor ($pctText • $sizeText)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.accent
+                                )
+                                if (updateState.fraction >= 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { updateState.fraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(CircleShape),
+                                        color = c.accent,
+                                        trackColor = c.glassBorder
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(CircleShape),
+                                        color = c.accent,
+                                        trackColor = c.glassBorder
+                                    )
+                                }
+                            }
+                        }
+                        is UpdateCenterUiState.VerifyingApk -> {
+                            UpdateBusyRow("VDM v${updateState.versionName} SHA-256 ve imza doğrulanıyor…")
+                        }
+                        is UpdateCenterUiState.NeedsInstallPermission -> {
                             Text(
-                                text = "yt-dlp Nightly güncelleniyor…",
+                                text = "VDM v${updateState.versionName} doğrulandı. Kurulumu tamamlamak için 'Bilinmeyen uygulamaları yükle' iznini açın; geri döndüğünüzde kurulum otomatik başlar.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = c.accent
+                                color = c.warning
                             )
                         }
-                    } else {
-                        if (updateState is YtDlpUpdateUiState.Message) {
+                        is UpdateCenterUiState.ReadyToInstall -> {
+                            Text(
+                                text = "VDM v${updateState.versionName} indirildi ve SHA-256 doğrulandı. Kurulumu başlatmak için dokunun.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.success
+                            )
+                        }
+                        is UpdateCenterUiState.Message -> {
                             Text(
                                 text = updateState.text,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (updateState.isError) c.danger else c.success
                             )
                         }
+                        UpdateCenterUiState.Idle -> Unit
+                    }
 
+                    if (!updateState.isBusy) {
+                        val buttonText = when {
+                            hasActiveDownloads -> "Aktif indirme varken güncellenemez"
+                            updateState is UpdateCenterUiState.NeedsInstallPermission -> "Kurulum İznini Aç"
+                            updateState is UpdateCenterUiState.ReadyToInstall -> "v${updateState.versionName} Kurulumunu Başlat"
+                            availableAppVersion != null -> "Tek Tıkla Güncelle (v$availableAppVersion + Motor)"
+                            else -> "Tek Tıkla Hepsini Güncelle"
+                        }
                         AetherPrimaryButton(
-                            text = if (hasActiveDownloads) {
-                                "Aktif indirme varken güncellenemez"
-                            } else {
-                                "yt-dlp Çekirdeğini Güncelle"
-                            },
+                            text = buttonText,
                             icon = Icons.Rounded.SystemUpdate,
                             enabled = !hasActiveDownloads,
-                            onClick = onUpdateYtDlpClick
+                            onClick = onOneTapUpdateClick
                         )
                     }
                 }
@@ -378,5 +470,57 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun UpdateComponentRow(
+    label: String,
+    value: String,
+    highlight: Boolean
+) {
+    val c = LocalAetherColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.glassFill)
+            .border(1.dp, if (highlight) c.warning.copy(alpha = 0.4f) else c.glassBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = c.textPrimary
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (highlight) c.warning else c.textMuted
+        )
+    }
+}
+
+@Composable
+private fun UpdateBusyRow(label: String) {
+    val c = LocalAetherColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 6.dp)
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+            color = c.accent
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = c.accent
+        )
     }
 }

@@ -7,9 +7,12 @@ import android.os.Build
 import android.util.Log
 import com.vdm.mobile.data.HistoryStore
 import com.vdm.mobile.data.SettingsRepository
+import com.vdm.mobile.engine.AppUpdater
 import com.vdm.mobile.engine.DownloadEngine
+import com.vdm.mobile.engine.FfmpegRunner
 import com.vdm.mobile.engine.MediaStoreExporter
 import com.vdm.mobile.service.DownloadManager
+import com.vdm.mobile.service.UpdateCoordinator
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -43,9 +46,15 @@ class VdmApplication : Application() {
         private set
     lateinit var mediaStoreExporter: MediaStoreExporter
         private set
+    lateinit var ffmpegRunner: FfmpegRunner
+        private set
+    lateinit var appUpdater: AppUpdater
+        private set
     lateinit var downloadEngine: DownloadEngine
         private set
     lateinit var downloadManager: DownloadManager
+        private set
+    lateinit var updateCoordinator: UpdateCoordinator
         private set
 
     override fun onCreate() {
@@ -57,7 +66,9 @@ class VdmApplication : Application() {
         settingsRepository = SettingsRepository(this)
         historyStore = HistoryStore(this)
         mediaStoreExporter = MediaStoreExporter(this)
-        downloadEngine = DownloadEngine(this, mediaStoreExporter, engineReadyDeferred)
+        ffmpegRunner = FfmpegRunner(this)
+        appUpdater = AppUpdater(this)
+        downloadEngine = DownloadEngine(this, mediaStoreExporter, engineReadyDeferred, ffmpegRunner)
         downloadManager = DownloadManager(
             context = this,
             scope = appScope,
@@ -65,6 +76,16 @@ class VdmApplication : Application() {
             settingsRepository = settingsRepository,
             historyStore = historyStore,
             exporter = mediaStoreExporter
+        )
+        updateCoordinator = UpdateCoordinator(
+            context = this,
+            scope = appScope,
+            settingsRepository = settingsRepository,
+            downloadEngine = downloadEngine,
+            downloadManager = downloadManager,
+            ffmpegRunner = ffmpegRunner,
+            appUpdater = appUpdater,
+            onYtDlpRefreshed = { refreshYtDlpVersion() }
         )
 
         initEmbeddedEnginesAsync()
@@ -94,6 +115,7 @@ class VdmApplication : Application() {
                 }
                 _engineInitState.value = EngineInitState.Ready(version)
                 engineReadyDeferred.complete(Result.success(Unit))
+                updateCoordinator.onEnginesInitialized()
                 Log.i(TAG, "VDM embedded engine ready (yt-dlp: $version)")
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to initialize youtubedl-android", e)
